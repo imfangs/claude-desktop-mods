@@ -1,0 +1,81 @@
+{
+  "id": "session-status-glow",
+  "name": "Session Status Glow",
+  "version": "1.0.0",
+  "description": "Color-codes each sidebar session by status with moving-light, pulse, shimmer or breathing animations while running.",
+  "author": "imfangs",
+  "icon": { "symbol": "sparkles", "color": "#38BDF8" },
+  "main": "main.js",
+  "touches": ["sidebar"],
+  "settings": [
+    {
+      "key": "runningAnimation",
+      "type": "choice",
+      "label": "Running animation",
+      "description": "Animation shown on each running session row.",
+      "options": [
+        { "value": "orbit", "label": "Moving light (流光环绕)" },
+        { "value": "shimmer", "label": "Shimmer (光带扫过)" },
+        { "value": "pulse", "label": "Pulsing border (脉冲光晕)" },
+        { "value": "breathe", "label": "Breathing color (呼吸底色)" },
+        { "value": "bar", "label": "Loading bar (底部流光条)" },
+        { "value": "sparks", "label": "Sparks (星火微粒)" },
+        { "value": "none", "label": "None (静态着色)" }
+      ],
+      "default": "orbit"
+    },
+    {
+      "key": "rowStyle",
+      "type": "choice",
+      "label": "Row highlight style",
+      "description": "How status colors are applied to each session row.",
+      "options": [
+        { "value": "tint-bar", "label": "Left bar + soft tint (色条+底色)" },
+        { "value": "tint", "label": "Soft tint only (纯底色)" },
+        { "value": "bar", "label": "Left accent bar only (左侧色条)" },
+        { "value": "outline", "label": "Tinted outline (轮廓描边)" }
+      ],
+      "default": "tint-bar"
+    },
+    {
+      "key": "palette",
+      "type": "choice",
+      "label": "Status color palette",
+      "description": "Color scheme for running, waiting, unread and failed sessions.",
+      "options": [
+        { "value": "traffic", "label": "Classic (蓝运行 / 橙等你 / 绿未读 / 红出错)" },
+        { "value": "claude", "label": "Warm Claude (陶土运行 / 琥珀等你 / 苔绿未读 / 砖红出错)" },
+        { "value": "neon", "label": "Vivid (青蓝运行 / 明黄等你 / 翠绿未读 / 玫红出错)" },
+        { "value": "soft", "label": "Soft pastel (柔蓝 / 暖杏 / 薄荷 / 柔红)" }
+      ],
+      "default": "traffic"
+    },
+    {
+      "key": "intensity",
+      "type": "choice",
+      "label": "Color intensity",
+      "description": "Strength of row background tint and glow.",
+      "options": [
+        { "value": "subtle", "label": "Subtle (淡雅)" },
+        { "value": "medium", "label": "Medium (适中)" },
+        { "value": "vivid", "label": "Vivid (鲜明)" }
+      ],
+      "default": "medium"
+    },
+    {
+      "key": "waitingPulse",
+      "type": "toggle",
+      "label": "Pulse sessions waiting for you",
+      "description": "Adds a gentle pulsing border to sessions awaiting your input or approval.",
+      "default": true
+    },
+    {
+      "key": "tintTitle",
+      "type": "toggle",
+      "label": "Tint session title text",
+      "description": "Subtly blends the session title text toward its status color.",
+      "default": true
+    }
+  ],
+  "testedOn": "Claude 5.1231"
+}
