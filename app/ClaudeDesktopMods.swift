@@ -896,10 +896,12 @@ final class Model: ObservableObject {
         let probe = """
         copy(JSON.stringify((() => {
           const summary = document.querySelector('[data-ssg-summary]');
+          const nextBtn = summary?.querySelector('[data-ssg-next-btn]')?.textContent?.trim() || null;
           const pills = summary ? [...summary.querySelectorAll('[data-ssg-pill]')].map(b => ({
             state: b.getAttribute('data-ssg-pill'),
             text: b.textContent?.trim()
           })) : [];
+          const focusTest = typeof window.__cdmFocusCurrent === 'function' ? window.__cdmFocusCurrent('unread') : null;
           const rows = typeof window.__cdmStatusDebug === 'function' ? window.__cdmStatusDebug() : [];
           const styledRows = [...document.querySelectorAll('[data-ssg-state]')].map(el => {
             const r = el.getBoundingClientRect();
@@ -927,6 +929,14 @@ final class Model: ObservableObject {
               title: el.querySelector('[data-row-main-button]')?.textContent?.trim()?.slice(0, 40) || ''
             };
           });
+          const tRows = [...document.querySelectorAll('[data-transcript-row]')].slice(-12).map(el => ({
+            turnKey: el.querySelector('[data-turn-key]')?.getAttribute('data-turn-key') || null,
+            cds: [...el.querySelectorAll('[data-cds]')].map(c => c.getAttribute('data-cds')).slice(0, 6),
+            testids: [...el.querySelectorAll('[data-testid]')].map(c => c.getAttribute('data-testid')).slice(0, 6),
+            isFocused: el.hasAttribute('data-ssg-focus-block') || Boolean(el.querySelector('[data-ssg-focus-block]')),
+            h: Math.round(el.getBoundingClientRect().height),
+            text: (el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 70)
+          }));
           return {
             ok: true,
             at: new Date().toISOString(),
@@ -937,9 +947,12 @@ final class Model: ObservableObject {
             summaryMounted: Boolean(summary),
             summaryHidden: summary ? summary.hidden : null,
             summaryParentClass: summary?.parentElement?.className?.slice?.(0, 80) || null,
+            nextBtn,
+            focusTest,
             pills,
             styledRowCount: styledRows.length,
             styledRows,
+            transcriptTail: tRows,
             totalRows: rows.length,
             rows: rows.slice(0, 30)
           };
@@ -1892,6 +1905,17 @@ private struct SessionStatusGlowPreview: View {
         let level = intensityLevels(setting("intensity", fallback: "medium"))
         let showSummaryBar = boolSetting("showSummaryBar", fallback: true)
         let showElapsed = boolSetting("showElapsed", fallback: true)
+        let focusHighlight = boolSetting("focusHighlight", fallback: true)
+        let shortcutKey = setting("triageShortcut", fallback: "cmd+shift+j")
+        let shortcutLabel: String = {
+            switch shortcutKey {
+            case "cmd+shift+j": return "⌘⇧J"
+            case "alt+bracket": return "⌥]"
+            case "ctrl+period": return "⌃."
+            case "alt+shift+j": return "⌥⇧J"
+            default: return ""
+            }
+        }()
         let staleMinutes = Int(setting("staleMinutes", fallback: "15")) ?? 15
         let waitingPulse = boolSetting("waitingPulse", fallback: true)
         let tintTitle = boolSetting("tintTitle", fallback: true)
@@ -1906,9 +1930,19 @@ private struct SessionStatusGlowPreview: View {
             let pillWave = 0.5 - 0.5 * cos(t * 2.0 * .pi / 1.8)
             VStack(alignment: .leading, spacing: 5) {
                 if showSummaryBar {
-                    HStack(spacing: 5) {
-                        summaryPill(count: 1, label: "等你", color: palette.waiting, baseText: baseText, pulse: nil)
+                    HStack(spacing: 4) {
+                        HStack(spacing: 3) {
+                            Text(shortcutLabel.isEmpty ? "⚡ 下一条" : "⚡ \(shortcutLabel)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(baseText.blended(with: palette.failed, fraction: 0.75))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(palette.failed.opacity(0.20), in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.failed.opacity(0.45), lineWidth: 0.8))
+
                         summaryPill(count: 1, label: "出错", color: palette.failed, baseText: baseText, pulse: nil)
+                        summaryPill(count: 1, label: "等你", color: palette.waiting, baseText: baseText, pulse: nil)
                         summaryPill(count: 1, label: "运行", color: palette.running, baseText: baseText, pulse: pillWave)
                         summaryPill(count: 1, label: "后台", color: palette.background, baseText: baseText, pulse: pillWave)
                         summaryPill(count: 1, label: "未读", color: palette.unread, baseText: baseText, pulse: nil)
@@ -2038,6 +2072,30 @@ private struct SessionStatusGlowPreview: View {
                     mutedText: mutedText,
                     time: t
                 )
+                if focusHighlight {
+                    let liftWave = 0.5 - 0.5 * cos(t * 2.0 * .pi / 2.6)
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(palette.unread)
+                            .frame(width: 3, height: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("切入后自动定位到待读区块（浮动 + 底色高亮）")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(baseText.blended(with: palette.unread, fraction: 0.35))
+                            Text("报错 → 待输入 → 未读 · 跳过工具调用直达正文开头")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(mutedText)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(palette.unread.opacity(0.06 + 0.14 * liftWave), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.unread.opacity(0.18 + 0.32 * liftWave), lineWidth: 1))
+                    .offset(y: CGFloat(-2.5 * liftWave))
+                    .shadow(color: palette.unread.opacity(0.24 * liftWave), radius: CGFloat(6 * liftWave), y: CGFloat(3 * liftWave))
+                    .padding(.top, 4)
+                }
             }
             .padding(8)
             .background(surface, in: RoundedRectangle(cornerRadius: 10))

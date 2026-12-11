@@ -23,7 +23,8 @@
 
 ## 当前状态（2026-12-11）
 
-- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.5.1` + `session-status-glow@1.2.1` + `dev_loop.py all` 实测通过——
-  - 修复计时芯片与原生浮动状态点重叠问题：当行含 `[data-row-decoration]` / `running` / `waiting` 时 `[data-ssg-meta]` 右移至 `right: 30px` 且主标题预留 `padding-right: 72px`，真机像素坐标回读验证 `metaRect [272..296]` 与 `decRect [298..322]` / `dotRect [307..313]` **零像素重叠**。
-  - 已生成全套无隐私 2x 展示图与 6 动效循环 GIF（`docs/sidebar-showcase.png`、`docs/animations-demo.gif`、`docs/palettes-styles.png`、`docs/app-live-preview.png`、`mods/session-status-glow/preview.png`）并完成视觉验收，嵌入中文默认 `README.md`、英文 `README.en.md` 与 Mod README。
-- 注：`background`（后台命令）状态检测已随 `1.2.1` 上线，待下次实际有非当前会话挂后台 Bash 命令时可通过 `python3 dev_loop.py verify` 直接核实其 React Fiber `bg` 字段命中情况。
+- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.5.2` + `session-status-glow@1.3.0` + `dev_loop.py all`：
+  - 新增**优先级收件箱快捷键清队列**（`⌘⇧J` / `⌘⇧K`，支持 `⌥]`、`⌃.`、`⌥⇧J` 配置及顶部 `⚡ 下一条` 按钮）：严格按 **`failed → waiting → unread`** 顺序切换需要介入的会话，清空后顶部弹轻提示；
+  - 切入后自动定位**应开始阅读的区块**（报错卡 / 审批与提问卡 / 未读最终答复 `Prose` 正文开头），并施加 **2.6s 柔和上浮 + 状态底色呼吸 + 扫光** 动效及顶部队列浮标；
+  - 实时预览卡已同步显示 `⚡ 下一条` 与目标区块浮动高亮预览；
+  - 计时芯片零重叠与全套无隐私 README 展示图/GIF 均已完成真机核验。

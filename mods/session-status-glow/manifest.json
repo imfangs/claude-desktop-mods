@@ -1,8 +1,8 @@
 {
   "id": "session-status-glow",
   "name": "Session Status Glow",
-  "version": "1.2.1",
-  "description": "Color-codes sidebar sessions by status (including background commands), adds a sticky status summary bar with one-click jump, running/background timers, and animations.",
+  "version": "1.3.0",
+  "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread) with reading-anchor float highlight, sticky summary bar, timers, and animations.",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },
   "main": "main.js",
@@ -38,6 +38,27 @@
         { "value": "none", "label": "None (静态着色)" }
       ],
       "default": "breathe"
+    },
+    {
+      "key": "triageShortcut",
+      "type": "choice",
+      "label": "Next inbox session shortcut",
+      "description": "Cycles through sessions needing you in order: Failed → Waiting → Unread, and scrolls & highlights where to start reading.",
+      "options": [
+        { "value": "cmd+shift+j", "label": "⌘⇧J / ⌘⇧K (推荐 · 零冲突)" },
+        { "value": "alt+bracket", "label": "⌥] / ⌥[ (单手快捷)" },
+        { "value": "ctrl+period", "label": "⌃. / ⌃," },
+        { "value": "alt+shift+j", "label": "⌥⇧J / ⌥⇧K" },
+        { "value": "none", "label": "Off (仅用顶部按钮)" }
+      ],
+      "default": "cmd+shift+j"
+    },
+    {
+      "key": "focusHighlight",
+      "type": "toggle",
+      "label": "Float & tint target reading block",
+      "description": "Gently lifts and color-washes the exact error card, approval prompt or unread reply when jumping into a session.",
+      "default": true
     },
     {
       "key": "rowStyle",
@@ -81,7 +102,7 @@
       "key": "showSummaryBar",
       "type": "toggle",
       "label": "Top status summary bar",
-      "description": "Shows clickable status count pills at the top of the sidebar to jump directly to waiting, failed, running, background or unread sessions.",
+      "description": "Shows clickable status count pills and a quick Next button at the top of the sidebar.",
       "default": true
     },
     {
