@@ -19,7 +19,32 @@ BUNDLE = os.path.join(HERE, "dist", "cdm.js")
 SNIPPET_NAME = "cdm"
 # Snippets earlier versions installed, removed so they don't run alongside the bundle.
 OLD_SNIPPET_NAMES = ["claude-colors"]
-CLAUDE_DATA = os.path.expanduser("~/Library/Application Support/Claude")
+CLAUDE_PROFILES = ("Claude-3p", "Claude")
+
+
+def detect_claude_profile():
+    """Pick the active Claude Desktop profile directory (standard 'Claude' or custom-3p 'Claude-3p')."""
+    override = os.environ.get("CDM_CLAUDE_PROFILE")
+    if override:
+        return override
+    best_name, best_mtime = "Claude", -1.0
+    for name in CLAUDE_PROFILES:
+        log_path = os.path.expanduser(f"~/Library/Logs/{name}/main.log")
+        pref_path = os.path.expanduser(f"~/Library/Application Support/{name}/Preferences")
+        mtime = max(
+            os.path.getmtime(log_path) if os.path.exists(log_path) else -1.0,
+            os.path.getmtime(pref_path) if os.path.exists(pref_path) else -1.0,
+        )
+        if mtime > best_mtime:
+            best_name, best_mtime = name, mtime
+    return best_name
+
+
+CLAUDE_PROFILE = detect_claude_profile()
+CLAUDE_DATA = os.environ.get(
+    "CDM_CLAUDE_DATA",
+    os.path.expanduser(f"~/Library/Application Support/{CLAUDE_PROFILE}"),
+)
 # What Help → Enable Developer Mode… writes.
 DEVELOPER_SETTINGS = os.path.join(CLAUDE_DATA, "developer_settings.json")
 # Chromium keeps DevTools snippets in the app's preferences.
