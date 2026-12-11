@@ -766,57 +766,73 @@ final class Model: ObservableObject {
             }
 
             if let code = bundleText {
-                // Step 1 (once per Claude process): prime large JSON assets into window.__cdmAssets via
-                // lock-step Base64 chunks + JSON.parse (pure data, never hits unsafe-eval CSP).
+                // Step 1 (only if window.__cdmAssets isn't already populated in the live page):
+                // prime large JSON assets via lock-step Base64 chunks + JSON.parse (zero eval).
                 if let assetsJson = assetsText {
-                    let b64 = Data(assetsJson.utf8).base64EncodedString()
-                    let chunkSize = 120_000
-                    var chunks: [String] = []
-                    var idx = b64.startIndex
-                    while idx < b64.endIndex {
-                        let end = b64.index(idx, offsetBy: chunkSize, limitedBy: b64.endIndex) ?? b64.endIndex
-                        chunks.append(String(b64[idx..<end]))
-                        idx = end
-                    }
-                    var initAck = await runSnippet("copy((window.__cdmB64=[],clear(),\"c0\"))", pasteDelayMs: 240, expectPrefix: "c0")
-                    if initAck == nil {
-                        await unlockSelfXss()
-                        initAck = await runSnippet("copy((window.__cdmB64=[],clear(),\"c0\"))", pasteDelayMs: 260, expectPrefix: "c0")
-                    }
-                    guard initAck != nil else {
-                        stepLog += " -> initFailed(pb=\(pb.string(forType: .string)?.prefix(24) ?? "nil"))"
-                        return false
-                    }
-                    for (i, chunk) in chunks.enumerated() {
-                        let want = "c\(i + 1)"
-                        let got = await runSnippet("copy((window.__cdmB64.push(\"\(chunk)\"),clear(),\"\(want)\"))", pasteDelayMs: 320, expectPrefix: want, waitTimeoutMs: 6000)
-                        guard got != nil else {
-                            stepLog += " -> assetChunkFailed(\(i + 1)/\(chunks.count))"
-                            return false
+                    var cacheProbe = await runSnippet("copy(window.__cdmAssets&&Object.keys(window.__cdmAssets).length?\"cached\":\"need\")", pasteDelayMs: 220, expectPrefix: "c")
+                    if cacheProbe == nil {
+                        // Either returned "need" or Self-XSS guard is active; check specifically for "need" vs nil
+                        let curPb = pb.string(forType: .string) ?? ""
+                        if curPb == "need" {
+                            cacheProbe = "need"
+                        } else {
+                            await unlockSelfXss()
+                            cacheProbe = await runSnippet("copy(window.__cdmAssets&&Object.keys(window.__cdmAssets).length?\"cached\":\"need\")", pasteDelayMs: 240, expectPrefix: "cached", waitTimeoutMs: 1200)
+                                ?? ((pb.string(forType: .string) == "need") ? "need" : nil)
                         }
                     }
-                    let parseAssetsJs = """
-                    copy(JSON.stringify((() => {
-                      try {
-                        const bin = atob(window.__cdmB64.join(""));
-                        const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
-                        const parsed = JSON.parse(new TextDecoder().decode(bytes));
-                        delete window.__cdmB64;
-                        window.__cdmAssets = Object.assign(window.__cdmAssets || {}, parsed);
-                        clear();
-                        return { ok: true, keys: Object.keys(parsed) };
-                      } catch (e) {
-                        delete window.__cdmB64;
-                        return { ok: false, error: String(e && e.stack || e) };
-                      }
-                    })()))
-                    """.replacingOccurrences(of: "\n", with: " ")
-                    let assetAck = await runSnippet(parseAssetsJs, pasteDelayMs: 240, expectPrefix: "{", waitTimeoutMs: 5000)
-                    guard let assetAck, assetAck.contains("\"ok\":true") else {
-                        stepLog += " -> assetParseFailed(\(assetAck ?? "nil"))"
-                        return false
+                    if cacheProbe == "cached" {
+                        stepLog += " -> assetsReused"
+                    } else {
+                        let b64 = Data(assetsJson.utf8).base64EncodedString()
+                        let chunkSize = 120_000
+                        var chunks: [String] = []
+                        var idx = b64.startIndex
+                        while idx < b64.endIndex {
+                            let end = b64.index(idx, offsetBy: chunkSize, limitedBy: b64.endIndex) ?? b64.endIndex
+                            chunks.append(String(b64[idx..<end]))
+                            idx = end
+                        }
+                        var initAck = await runSnippet("copy((window.__cdmB64=[],clear(),\"c0\"))", pasteDelayMs: 240, expectPrefix: "c0")
+                        if initAck == nil {
+                            await unlockSelfXss()
+                            initAck = await runSnippet("copy((window.__cdmB64=[],clear(),\"c0\"))", pasteDelayMs: 260, expectPrefix: "c0")
+                        }
+                        guard initAck != nil else {
+                            stepLog += " -> initFailed(pb=\(pb.string(forType: .string)?.prefix(24) ?? "nil"))"
+                            return false
+                        }
+                        for (i, chunk) in chunks.enumerated() {
+                            let want = "c\(i + 1)"
+                            let got = await runSnippet("copy((window.__cdmB64.push(\"\(chunk)\"),clear(),\"\(want)\"))", pasteDelayMs: 320, expectPrefix: want, waitTimeoutMs: 6000)
+                            guard got != nil else {
+                                stepLog += " -> assetChunkFailed(\(i + 1)/\(chunks.count))"
+                                return false
+                            }
+                        }
+                        let parseAssetsJs = """
+                        copy(JSON.stringify((() => {
+                          try {
+                            const bin = atob(window.__cdmB64.join(""));
+                            const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+                            const parsed = JSON.parse(new TextDecoder().decode(bytes));
+                            delete window.__cdmB64;
+                            window.__cdmAssets = Object.assign(window.__cdmAssets || {}, parsed);
+                            clear();
+                            return { ok: true, keys: Object.keys(parsed) };
+                          } catch (e) {
+                            delete window.__cdmB64;
+                            return { ok: false, error: String(e && e.stack || e) };
+                          }
+                        })()))
+                        """.replacingOccurrences(of: "\n", with: " ")
+                        let assetAck = await runSnippet(parseAssetsJs, pasteDelayMs: 240, expectPrefix: "{", waitTimeoutMs: 5000)
+                        guard let assetAck, assetAck.contains("\"ok\":true") else {
+                            stepLog += " -> assetParseFailed(\(assetAck ?? "nil"))"
+                            return false
+                        }
+                        stepLog += " -> assetsPrimed(\(chunks.count))"
                     }
-                    stepLog += " -> assetsPrimed(\(chunks.count))"
                 }
 
                 // Step 2: paste the compact JS bundle (~68 KB) directly at Console top level (bypasses CSP).
