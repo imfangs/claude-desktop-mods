@@ -1,48 +1,90 @@
 # Claude Desktop Mods
 
-Mods to customize and extend the Claude desktop app, with a small Mac app to install, set up,
-preview and hot-reload them. CDM for short.
+**中文** | [English](README.en.md)
 
-> **Fork note:** Forked from [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods)
-> with per-session status coloring & animations (`Session Status Glow`), background-command detection,
-> sticky status summary bar with one-click jump, elapsed timers, live in-app preview, hot reload without
-> restarting Claude, and automatic `Claude-3p` (`app://localhost`) support.
+为 macOS 版 **Claude Desktop** 打造的侧边栏增强与模块化定制框架，附带轻量级菜单栏应用，支持**实时动态预览、免重启热重载、页面重载自动补注入**。不修改 `Claude.app` 本体，不破坏应用签名。
 
 <p align="center">
-  <img src="docs/app-installed.png" alt="The Claude Desktop Mods app: Color Tabs installed, with its settings open" width="560">
+  <img src="docs/app-installed.png" alt="Claude Desktop Mods 应用界面" width="560">
 </p>
 
-> **Unofficial.** Not made, supported, or endorsed by Anthropic. CDM runs through Claude's
-> own Developer Mode and DevTools; the Claude app itself is never modified.
+> **非官方项目。** 与 Anthropic 无关；全部扩展均通过 Claude Desktop 自带的 Developer Mode 与 DevTools 运行，`Claude.app` 与对话数据本身不会被修改。
 
-## What's new in this fork
+---
 
-- **[Session Status Glow](mods/session-status-glow)** — Color-codes each individual sidebar session across **6 live states**: actively **Running**, **Background command** (reads `hasBackgroundActivity` / `hasBackgroundWork` / `wakesSoon` directly from React state so background shell tasks no longer blend into idle), **Waiting** (needs input/approval), **Unread**, **Failed**, and **Idle**.
-  - **Per-session animations** — Moving light (`orbit`), shimmer, pulsing border, breathing color, loading bar, sparks, or static tint; independent animation setting for background-command sessions plus a subtle breathing dot.
-  - **Sticky top status summary bar + one-click jump** — Compact pill bar at the top of the sidebar showing counts for waiting, failed, running, background and unread sessions; click any pill to auto-expand its group, scroll, flash and jump straight to the next matching session.
-  - **Elapsed duration badge + long-running alert** — Subtle duration chip (`45s`, `3m`, `18m!`) on running, background and waiting rows (auto-fades on hover so native row buttons stay unobstructed), with a configurable stale threshold (default 15 min).
-- **Live animated preview in the Mac app** — Expand **Session Status Glow** or **Color Tabs** settings to preview all 6 session states, summary pills, timers, animations, palettes and light/dark sidebar backgrounds in real time before clicking **Apply**.
-- **Hot reload without restarting Claude + closed-loop CLI verify** — Click **Hot reload** in the banner, Settings or menu bar — or run `python3 dev_loop.py all` from Terminal — to rebuild and inject the latest mod code straight into the running Claude window without killing active sessions or background commands (zero `eval`, bypasses page CSP by priming large JSON assets once via `JSON.parse` and executing the compact ~68 KB bundle directly in DevTools Console with lock-step confirmation, preserves your clipboard, and auto-persists into `Preferences` when Claude eventually quits). `python3 dev_loop.py verify` reads live sidebar DOM & React status back as JSON for end-to-end verification.
-- **Automatic `Claude-3p` (`app://localhost`) support** — Automatically detects whether your active profile is standard `Claude` (`https://claude.ai`) or custom-3p `Claude-3p` (`app://localhost`), without manual path changes.
+## 核心特性
 
-## Mods
+### 1. 会话状态着色与动效（[Session Status Glow](mods/session-status-glow)）
 
-| Mod | What it does | |
-|---|---|---|
-| [Session Status Glow](mods/session-status-glow) | Color-codes individual sessions by live state (including background commands), adds a sticky status summary bar with one-click jump, elapsed timers with stale alerts, and running/background animations. | ✨ Live preview in app |
-| [Color Tabs](mods/color-tabs) | Turns each project in the sidebar into a colored block with its own icon, like tab groups in Arc. Shows the latest sessions per block, and which block has a session running. | <img src="mods/color-tabs/preview.png" alt="Color Tabs in Claude's sidebar" width="200"> |
+给侧边栏里的**每一条会话行**按实时状态着不同颜色，并配独立动效，并发开十几个会话也能用余光一眼分清优先级：
 
-Want to add yours? See [Writing a mod](CONTRIBUTING.md).
+| 状态 | 默认配色 | 动效与标识 | 识别来源 |
+| --- | --- | --- | --- |
+| **运行中（Running）** | 天蓝 `#38BDF8` | 流光环绕 / 扫光 / 脉冲 / 呼吸 / 进度条 / 星火（7 选 1） | 原生 `.df-tab-dot-running`、`data-attention`、状态标签 |
+| **后台命令运行中（Background）** | 紫罗兰 `#A855F7` | 独立柔和呼吸 + 右侧呼吸小圆点（弥补原生与空闲无区分的缺口） | 只读读取 React 状态 `hasBackgroundActivity` / `hasBackgroundWork` / `wakesSoon` / `loops` |
+| **等你确认 / 审批（Waiting）** | 琥珀橙 `#F59E0B` | 可选柔和脉冲边框，防止权限卡与提问被淹没 | `data-attention="waiting"`、`aria-label`、警示色点 |
+| **已完成未读（Unread）** | 完成绿 `#22C55E` | 静态柔光底色 / 左侧色条 | `data-attention="unread"`、未读色点 |
+| **出错 / 失败（Failed）** | 警示红 `#EF4444` | 警示红条 + 柔红底色 | 错误类名与错误状态标识 |
+| **空闲（Idle）** | 无着色 | 保持原厂清爽样式 | 默认态 |
 
-## Requirements
+- **顶部吸顶状态胶囊汇总条 + 一键跳转**：仅在有活跃会话时出现于侧边栏顶部（按 `等你 → 出错 → 运行 → 后台 → 未读` 排列）。点击任意胶囊即可循环跳转到下一条该状态会话，自动展开被折叠的分组或 `Color Tabs` 的“Show more”，平滑滚动居中、闪一下高亮环并直接切入该会话。
+- **轻量耗时标尺 + 超时提醒**：在 `运行中` / `后台` / `等你` 会话右侧显示紧凑等宽计时芯片（如 `45s`、`3m`、`18m`），起始时间持久化在 `localStorage`（热重载不归零），鼠标悬停时自动淡出不遮挡原生按钮；运行或后台超过设定阈值（默认 `15 min`）会亮琥珀提醒（如 `18m!`）。
+- **4 套配色 × 4 种行样式 × 3 档强度**：支持 Classic / Warm Claude / Vivid / Soft pastel 配色，色条+底色 / 纯底色 / 仅左侧色条 / 轮廓描边自由组合。
 
-- macOS 14 or later, with the Claude desktop app (standard `Claude` or custom-3p `Claude-3p`)
-- Python 3 and git
-- The Xcode command line tools: `xcode-select --install`
+### 2. 项目彩色卡片（[Color Tabs](mods/color-tabs)）
 
-## Install
+像 Arc 浏览器标签组一样，把侧边栏的每个项目分组与定时任务变成带自定义图标和颜色的彩色卡片：
 
-**1. Get the code and build the app.** In Terminal:
+- 点击分组图标即可从 **2,000+ Lucide 图标** 与调色板中自由挑选；
+- 支持设置每个项目块默认展示的最近会话条数，其余收进“Show more”；
+- 支持 8 种项目块级运行动效（流光环绕、脉冲边框、扫光、呼吸底色、底部进度条、图标转圈、星火、角标圆点）或设为 `None` 与 `Session Status Glow` 的单行流光搭配。
+
+### 3. 菜单栏 App 内置实时动态预览（Live Preview）
+
+展开 `Session Status Glow` 或 `Color Tabs` 的设置后，无需先点 **Apply**、也不用等真实会话触发各种状态，顶部会 60fps 实时渲染：
+- 顶部状态胶囊汇总条、全部 6 种会话状态行、耗时芯片与超时态、全部运行/后台动效；
+- 右上角支持一键切换**深色底 / 浅色底**，提前核对两种外观下的对比度。
+
+### 4. 免重启热重载 + 自动化闭环验证
+
+- **Hot reload（不重启 Claude）**：修改 Mod 代码、切换 Mod 开关或升级版本时，点击底部蓝条、Settings 或右上角菜单栏的 **Hot reload**，直接将最新代码热注入正在运行的 Claude Desktop，**不中断进行中的会话与后台跑批任务**。
+  - **CSP 安全与极速重载**：将大型静态图标 JSON 拆出，首次通过锁步 `copy()` 回执与 `JSON.parse` 缓存至 `window.__cdmAssets`（零 `eval`，不触碰页面 `unsafe-eval` CSP）；后续仅需将 ~68 KB 精简代码一次性注入，秒级完成。
+  - **剪贴板无痕保护**：热重载前完整快照系统剪贴板并在结束后自动还原；严格校验焦点位于独立 DevTools 窗口，绝不误向聊天框输入字符。
+  - **退出自动持久化**：平时免重启立即生效；当你下次自然退出 Claude Desktop 时，菜单栏 App 会在后台静默把最新 bundle 写入 `Preferences`，下次冷启无缝衔接。
+- **CLI 闭环驱动（`dev_loop.py`）**：一条命令即可在终端完成“免重启热重载 + 真机 DOM/React 状态回读验证”：
+
+```bash
+python3 dev_loop.py all      # 先热重载，再回读侧边栏真实 DOM 与状态 JSON
+python3 dev_loop.py reload   # 仅触发免重启热重载
+python3 dev_loop.py verify   # 仅回读当前运行中的 Mod 与各会话行状态
+```
+
+### 5. 自动兼容标准版 `Claude` 与 `Claude-3p`
+
+自动识别当前活跃的 Claude Desktop 配置与日志目录（标准版 `~/Library/Application Support/Claude` + `https://claude.ai`，或第三方网关版 `~/Library/Application Support/Claude-3p` + `app://localhost`），开箱即用。
+
+---
+
+## 内置 Mods 一览
+
+| Mod | 说明 | 预览 |
+| --- | --- | --- |
+| [Session Status Glow](mods/session-status-glow) | 单条会话 6 状态着色（含后台命令检测）、顶部吸顶胶囊条与一键跳转、耗时标尺与超时提醒、多种运行/后台动效 | 应用内实时动态预览 |
+| [Color Tabs](mods/color-tabs) | 将侧边栏各项目与定时任务变成带 Lucide 图标的彩色分组块，支持折叠条数与块级运行动效 | <img src="mods/color-tabs/preview.png" alt="Color Tabs 预览" width="200"> |
+
+想写自己的 Mod？请参考 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+---
+
+## 环境要求
+
+- macOS 14 或更高版本，已安装 Claude Desktop（标准版或 `Claude-3p` 均可）
+- Python 3 与 Git
+- Xcode Command Line Tools：`xcode-select --install`
+
+## 快速安装
+
+**1. 克隆仓库并编译菜单栏应用**
 
 ```bash
 git clone https://github.com/imfangs/claude-desktop-mods ~/Documents/GitHub/claude-desktop-mods
@@ -50,146 +92,59 @@ python3 ~/Documents/GitHub/claude-desktop-mods/app/build.py
 open ~/Applications/"Claude Desktop Mods.app"
 ```
 
-**2. Allow Accessibility.** The app asks for it first: click **Open Settings** and turn on
-Claude Desktop Mods. It needs it to type the DevTools shortcuts in Claude for you.
+**2. 授予「辅助功能（Accessibility）」权限**
+
+首次打开应用会引导前往「系统设置 → 隐私与安全性 → 辅助功能」，勾选 `Claude Desktop Mods`（用于自动发送 DevTools 快捷键完成注入）。
 
 <p align="center">
-  <img src="docs/app-permission.png" alt="The Claude Desktop Mods app asking for the Accessibility permission" width="400">
+  <img src="docs/app-permission.png" alt="辅助功能权限引导" width="400">
 </p>
 
-**3. Install a mod.** Open **Catalog** and click **Install**, then **Restart Claude** in the
-blue bar at the bottom. The mods run a few seconds after Claude opens, and again at each
-launch. In **Settings**, turn on **Open at login** so the app is always ready in the menu bar.
+**3. 启用 Mod 并完成首次初始化**
 
-## The app
+在 **Catalog** 或 **Installed** 中打开你需要的 Mod，展开滑块按钮在实时预览里挑好配色与动效，然后点击底部蓝条的 **Restart Claude** 完成首次 Developer Mode 初始化。
 
-**Installed** lists your mods. Each has a switch, and the sliders button opens its settings
-and **Remove**. When a mod has a new version, **Update to …** appears next to it.
-
-**Catalog** lists every mod in the repository, with **Install**.
+> 首次初始化后，以后日常调整设置（**Apply**）或修改/升级 Mod 代码（**Hot reload**）都不再需要重启 Claude。建议在 **Settings** 中打开 **Open at login**，这样每次启动 Claude 或页面重载都会自动补注入。
 
 <p align="center">
-  <img src="docs/app-catalog.png" alt="The Catalog page" width="400">
+  <img src="docs/app-catalog.png" alt="Catalog 页面" width="400">
   &nbsp;
-  <img src="docs/app-settings.png" alt="The Settings page" width="400">
+  <img src="docs/app-settings.png" alt="Settings 页面" width="400">
 </p>
 
-**Settings** has the app's own options, the state of each piece, **Turn off mods** and
-**Uninstall…**.
+---
 
-The blue bar at the bottom says how many changes are waiting. While Claude is open, a mod's
-settings apply without restarting it: click **Apply**, and the app restarts that mod inside
-Claude, which brings Claude to the front for a second. Installing, removing, switching a mod
-on or off and updates need **Restart Claude**.
+## 工作原理
 
-Your choices are saved in `settings.json`, which you can also edit by hand:
+1. **开启 Developer Mode**：仅首次初始化时向活跃配置目录写入 `developer_settings.json`（等同于菜单 `Help → Enable Developer Mode…`）。
+2. **打包为 DevTools Snippet**：`install.py` 将 `runtime/runtime.js` 与启用的 Mod 打包为名为 `cdm` 的 DevTools snippet 写入 `Preferences`（写入前自动备份为 `Preferences.cdm-backup`）。
+3. **启动与重载自动注入**：菜单栏应用监听 Claude 启动及 `main.log` 中的页面加载日志，短暂打开藏在屏幕边角的 DevTools 运行 `!cdm` 后立即关闭。
+4. **免重启热更新**：调整参数时走 `__cdm.configure(...)` 实时重启对应 Mod；更新代码或开关 Mod 时走 **Hot reload** 直接热替换内存中的 runtime 与 Mod，并在 Claude 下次退出时静默持久化。
 
-```json
-{
-  "mods": {
-    "color-tabs": {
-      "enabled": true,
-      "settings": {
-        "runningAnimation": "pulse",
-        "routinesBlock": true,
-        "visibleRows": 5,
-        "projects": { "my-project": { "color": "#3DBE7A", "icon": "sprout" } }
-      }
-    }
-  }
-}
-```
-
-After editing it by hand, run `python3 install.py`. It waits for you to quit Claude, then
-reopens it with your changes.
-
-## Updates
-
-The app checks for new versions when it opens, then every 6 hours. **Update to …** pulls the
-repository, which brings every mod's update and the catalog's new mods at once. Then
-**Restart Claude** loads them.
-
-The app has its own version, shown at the top of **Settings**. When a new one is out,
-**Update to …** there pulls the repository, rebuilds the app and reopens it. If the build
-fails, the old version keeps running, and `~/Library/Logs/Claude Desktop Mods update.log`
-says why. A change to `app/` needs a higher `app/VERSION`, and CI checks it.
-
-## Write a mod
-
-A mod is a folder in `mods/` with a `manifest.json` and a `main.js`. Start from the
-template, try it in Claude, then open a pull request to add it to everyone's catalog:
-[CONTRIBUTING.md](CONTRIBUTING.md) explains each step.
+## 命令行手动运行（不依赖菜单栏 App）
 
 ```bash
-cp -R template/my-mod mods/my-mod
-python3 check_mods.py
+python3 install.py
 ```
 
-## How it works
+脚本会等待你退出 Claude（`⌘Q`），写完配置后自动重新打开 Claude。启动后在侧边栏区域按 **⌥⌘I → ⌘P → 输入 `!cdm` → 回车** 即可运行。
 
-1. **Developer Mode.** The app turns on Claude's own Developer Mode, the same setting as
-   Help → Enable Developer Mode…
-2. **One snippet.** `install.py` bundles the runtime and the installed, switched-on mods into a
-   DevTools snippet named `cdm`, and saves it in Claude while Claude is closed.
-3. **At each launch.** The app opens DevTools tucked off-screen, runs the snippet with
-   ⌘P → `!cdm`, then closes DevTools. It only takes a moment. Claude sometimes reloads its
-   page while open, say for a new version of claude.ai, and the mods go with it. Claude notes
-   each load in `~/Library/Logs/Claude/main.log`, so the app watches that log and runs the
-   mods again.
-4. **Live settings.** When you change a setting, the app opens DevTools the same way and runs
-   `__cdm.configure(…)` in its console. Claude keeps the new values until the next snippet
-   has them.
+## 卸载
 
-`install.py` only writes two of Claude's settings files, in
-`~/Library/Application Support/Claude`: `developer_settings.json` and `Preferences`. It backs
-`Preferences` up to `Preferences.cdm-backup` first.
+1. 在菜单栏应用中点击 **Settings → Uninstall…**（或命令行运行 `python3 uninstall.py` 并删除 `~/Applications/Claude Desktop Mods.app`）。
+2. 在「系统设置 → 隐私与安全性 → 辅助功能」中移除 `Claude Desktop Mods`。
+3. 按需删除本地仓库目录。
 
-## Without the app
+卸载只会移除 `cdm` snippet 与备份文件，并把 Developer Mode 恢复到安装前状态，不会影响 `Claude.app` 本体与任何对话记录。
 
-```bash
-python3 ~/Documents/GitHub/claude-desktop-mods/install.py
-```
+## 常见问题
 
-Quit Claude when it asks. Then, after each Claude launch, click in the sidebar and press
-**⌥⌘I**, then **⌘P**, type `!cdm` and press **Enter**. To update, run `git pull` in the folder,
-then `install.py` again.
+- **辅助功能已勾选但应用仍提示未允许**：在系统设置中选中 `Claude Desktop Mods`，点 `−` 删除后再点 `+` 重新添加 `~/Applications/Claude Desktop Mods.app`，最后点应用内的 **Relaunch**。
+- **顶部菜单栏找不到拼图图标**：可能是被刘海屏挤出显示区，按住 `⌘` 拖走其他图标或隐藏部分系统图标即可。
+- **Claude 更新后某个状态未高亮**：在 Claude 窗口按 **⌥⌘I** 打开 DevTools Console，执行 `__cdmStatusDebug()` 即可查看每条会话行检测到的 `state`、耗时、React 后台标记及原始圆点 DOM；也可以运行 `python3 dev_loop.py verify` 直接输出完整 JSON 诊断报告。
+- **页面刷新后样式消失**：应用会自动监听日志重新注入；如未触发，点击菜单栏里的 **Hot reload mods (no restart)** 或 **Run saved snippet** 即可秒恢复。
 
-## Uninstall
+## 致谢与许可
 
-1. In the app, click **Settings → Uninstall…**. Claude restarts without mods, and the app
-   moves to the Trash. Without the app, run
-   `python3 ~/Documents/GitHub/claude-desktop-mods/uninstall.py`, then delete
-   `~/Applications/Claude Desktop Mods.app`.
-2. Remove Claude Desktop Mods from System Settings → Privacy & Security → Accessibility.
-3. If you want, delete the `claude-desktop-mods` folder.
-
-Uninstalling only removes what CDM added: the `cdm` snippet in Claude's DevTools and the
-`Preferences.cdm-backup` file. Developer Mode goes back to how it was before CDM. The Claude
-app, your conversations and Claude's settings stay as they are.
-
-## Troubleshooting
-
-- **The app doesn't compile** (for example "plugin for module 'SwiftUIMacros' not found").
-  Pull the latest version and build again. If it still fails, install Xcode from the App Store.
-- **Accessibility stays "Not allowed".** In System Settings, select Claude Desktop Mods,
-  remove it with −, add `~/Applications/Claude Desktop Mods.app` back with +, then click
-  **Relaunch** in the app.
-- **The menu bar icon is missing.** macOS hides icons that don't fit, for example behind the
-  notch. Hold ⌘ and drag other icons away, or hide some in System Settings → Menu Bar.
-- **Update says the folder has changes of its own.** You edited files in the repository. Run
-  `git status` in it, keep or drop your changes, then `git pull`.
-- **Mods disappear while Claude is open.** The app runs them again when Claude reloads its
-  page. If they still go, click **Settings → Mods in Claude → Run now**, or **Run mods now** in
-  the menu bar. No restart needed.
-- **Run now does nothing.** Quit Claude Desktop Mods from its menu bar icon and open it again.
-  Once, after the Mac restarted, it could no longer see Claude's page until it was reopened.
-- **A mod stops working after a Claude update.** Claude's markup probably changed; it's
-  listed at the top of [`runtime/runtime.js`](runtime/runtime.js).
-- **Coming from Claude Colors?** `install.py` moves your colors from `config.json` to
-  `settings.json`, keeps your picker choices, and replaces the old snippet. Delete
-  `~/Applications/Claude Colors.app` and its Accessibility entry.
-
-## License
-
-MIT. Lucide icons are under the ISC license, see
-[`mods/color-tabs/LUCIDE-LICENSE`](mods/color-tabs/LUCIDE-LICENSE).
+- 基于 [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods) 演进扩展。
+- 开源许可：MIT。Lucide 图标采用 ISC 许可，详见 [`mods/color-tabs/LUCIDE-LICENSE`](mods/color-tabs/LUCIDE-LICENSE)。
