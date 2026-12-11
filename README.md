@@ -40,7 +40,15 @@
   <img src="docs/palettes-styles.png" alt="4 套状态配色方案与 4 种行高亮样式对比" width="700">
 </p>
 
-### 2. 项目彩色卡片（[Color Tabs](mods/color-tabs)）
+### 2. Bubble 风格 Topic 关注工作面板（[Topic Board](mods/topic-board)）
+
+在侧边栏顶部新增原生入口 **`Topics`**（默认快捷键 `⌥T`），一键展开整页关注空间，按“正在关注的事情”而不只是文件夹来组织并发会话：
+
+- **上半区 · Bubble 方形面积铺满（支持一键切规整网格）**：采用 9 种温润莫兰迪性质色（工作 / 创作 / 工具 / 探索 / 学习 / 表达 / 关系 / 照顾 / 综合），面积随关注权重与归属会话数动态变化；每个 Topic 支持手动新建、编辑名称与一句话焦点、调整权重（`−` / `+`）及删除，并实时汇总内部会话的活跃状态。
+- **下半区 · 未归类会话池 + 完整双向拖拽**：自动同步所有尚未归类的会话（带实时搜索与 `全部 / 仅活跃` 筛选）；支持将下方会话**拖进任意 Topic**、**跨 Topic 互拖**、**拖回下方移出**，也支持点击 `+` 一键快速归类；点击任意会话即刻跳转并收起面板。
+- **三种表面风格**：`自动跟随系统`、`纸上花园（温润浅色）`、`静夜（深蓝灰）`，在面板顶栏一键切换。
+
+### 3. 项目彩色卡片（[Color Tabs](mods/color-tabs)）
 
 像 Arc 浏览器标签组一样，把侧边栏的每个项目分组与定时任务变成带自定义图标和颜色的彩色卡片：
 
@@ -82,7 +90,8 @@ python3 dev_loop.py verify   # 仅回读当前运行中的 Mod 与各会话行�
 
 | Mod | 说明 | 预览 |
 | --- | --- | --- |
-| [Session Status Glow](mods/session-status-glow) | 单条会话 6 状态着色（含后台命令检测）、顶部吸顶胶囊条与一键跳转、耗时标尺与超时提醒、多种运行/后台动效 | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow 预览" width="200"> |
+| [Session Status Glow](mods/session-status-glow) | 单条会话 6 状态着色（含后台命令检测）、优先级快捷键清队列与浮动高亮、顶部吸顶胶囊条、耗时标尺与多种动效 | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow 预览" width="200"> |
+| [Topic Board](mods/topic-board) | Claude 内置 Bubble 风格整页 Topic 关注工作面板：手动建 Topic、方形面积铺满、未归类会话池与完整双向拖拽 | 应用内实时预览 |
 | [Color Tabs](mods/color-tabs) | 将侧边栏各项目与定时任务变成带 Lucide 图标的彩色分组块，支持折叠条数与块级运行动效 | <img src="mods/color-tabs/preview.png" alt="Color Tabs 预览" width="200"> |
 
 想写自己的 Mod？请参考 [CONTRIBUTING.md](CONTRIBUTING.md)。

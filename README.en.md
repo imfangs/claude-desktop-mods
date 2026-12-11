@@ -41,7 +41,15 @@ Color-codes every individual session row in Claude's Code sidebar across **6 liv
   <img src="docs/palettes-styles.png" alt="4 status color palettes and 4 row highlight styles" width="700">
 </p>
 
-### 2. Colored Project Blocks ([Color Tabs](mods/color-tabs))
+### 2. Bubble-Style Topic Workspace ([Topic Board](mods/topic-board))
+
+Adds a native-feeling **`Topics`** button at the top of the sidebar (default shortcut `⌥T`) that opens a full-page Topic focus board right inside Claude Desktop:
+
+- **Upper area · Proportional Bubble Treemap (or Bento Grid)**: 9 soft semantic nature palettes (`Work`, `Creation`, `Tools`, `Exploration`, `Learning`, `Expression`, `Relationship`, `Care`, `Mixed`). Tile area scales smoothly with your attention weight and assigned session count; create, edit, adjust weight (`−`/`+`), or delete Topics anytime, with live status badges per Topic.
+- **Lower area · Unassigned Sessions Pool + Two-Way Drag & Drop**: Lists every unassigned sidebar session with instant search and `All / Active` filtering. Drag sessions into any Topic, between Topics, or back out to the unassigned pool — or use the quick `+` button. Click any session to jump straight to it.
+- **Surface styles**: `Auto`, `Herbarium` (warm light paper), or `Night` (deep slate).
+
+### 3. Colored Project Blocks ([Color Tabs](mods/color-tabs))
 
 Turns each project section and scheduled routines group into an Arc-style colored block:
 
@@ -81,7 +89,8 @@ Automatically detects whether your active Claude Desktop profile is standard `Cl
 
 | Mod | What it does | Preview |
 | --- | --- | --- |
-| [Session Status Glow](mods/session-status-glow) | Per-session 6-state color coding (including background commands), sticky summary bar with one-click jump, elapsed timers & stale alerts, and running/background animations. | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow preview" width="200"> |
+| [Session Status Glow](mods/session-status-glow) | Per-session 6-state color coding (including background commands), priority inbox shortcut with float highlight, sticky summary bar, elapsed timers & animations. | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow preview" width="200"> |
+| [Topic Board](mods/topic-board) | Bubble-style full-page Topic focus board inside Claude Desktop with proportional treemap tiles, unassigned session pool, and two-way drag-and-drop. | Live preview in app |
 | [Color Tabs](mods/color-tabs) | Turns each project in the sidebar into a colored block with its own Lucide icon, row limit, and optional running animation. | <img src="mods/color-tabs/preview.png" alt="Color Tabs in Claude's sidebar" width="200"> |
 
 Want to build your own mod? See [CONTRIBUTING.md](CONTRIBUTING.md).

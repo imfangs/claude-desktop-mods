@@ -1,0 +1,50 @@
+{
+  "id": "topic-board",
+  "name": "Topic Board",
+  "version": "1.0.0",
+  "description": "Bubble-style Topic focus board inside Claude Desktop: organize sessions into proportional colored Topic spaces with drag-and-drop and live status sync.",
+  "author": "imfangs",
+  "icon": { "symbol": "square.grid.2x2.fill", "color": "#7FA3B8" },
+  "main": "main.js",
+  "touches": ["sidebar", "main"],
+  "settings": [
+    {
+      "key": "defaultLayout",
+      "type": "choice",
+      "label": "Default board layout",
+      "description": "Bubble treemap scales each Topic by attention weight & session count; Grid keeps uniform cards.",
+      "options": [
+        { "value": "bubble", "label": "Bubble 面积铺满 (Treemap)" },
+        { "value": "grid", "label": "规整网格 (Bento Grid)" }
+      ],
+      "default": "bubble"
+    },
+    {
+      "key": "appearance",
+      "type": "choice",
+      "label": "Board surface style",
+      "description": "Visual tone for the Topic Board workspace.",
+      "options": [
+        { "value": "auto", "label": "跟随系统深浅 (Auto)" },
+        { "value": "herbarium", "label": "纸上花园 · 温润浅色 (Herbarium)" },
+        { "value": "night", "label": "静夜 · 深蓝灰 (Night)" }
+      ],
+      "default": "auto"
+    },
+    {
+      "key": "toggleShortcut",
+      "type": "shortcut",
+      "label": "Open / close Topic Board shortcut",
+      "description": "Click to record a shortcut that opens or closes the Topic Board overlay.",
+      "default": "Alt+KeyT"
+    },
+    {
+      "key": "closeOnOpenSession",
+      "type": "toggle",
+      "label": "Close board when opening a session",
+      "description": "Automatically hides the Topic Board as soon as you click a session to jump into it.",
+      "default": true
+    }
+  ],
+  "testedOn": "Claude 5.1231"
+}

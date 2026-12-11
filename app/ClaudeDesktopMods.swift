@@ -973,6 +973,7 @@ final class Model: ObservableObject {
             text: b.textContent?.trim()
           })) : [];
           const focusTest = typeof window.__cdmFocusCurrent === 'function' ? window.__cdmFocusCurrent('unread') : null;
+          const topicBoard = typeof window.__cdmTopicBoard?.state === 'function' ? window.__cdmTopicBoard.state() : null;
           const rows = typeof window.__cdmStatusDebug === 'function' ? window.__cdmStatusDebug() : [];
           const styledRows = [...document.querySelectorAll('[data-ssg-state]')].map(el => {
             const r = el.getBoundingClientRect();
@@ -1020,6 +1021,7 @@ final class Model: ObservableObject {
             summaryParentClass: summary?.parentElement?.className?.slice?.(0, 80) || null,
             nextBtn,
             focusTest,
+            topicBoard,
             pills,
             styledRowCount: styledRows.length,
             styledRows,
@@ -2108,6 +2110,10 @@ struct ModPreviewCard: View {
             previewWrapper(title: "Live preview · 项目块动效预览") {
                 ColorTabsPreview(mod: mod, isDark: isDarkSurface)
             }
+        } else if mod.id == "topic-board" {
+            previewWrapper(title: "Live preview · Topic 关注面板预览") {
+                TopicBoardPreview(mod: mod, isDark: isDarkSurface)
+            }
         }
     }
 
@@ -2696,6 +2702,139 @@ private struct ColorTabsPreview: View {
             .background(surface, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(surfaceBorder))
         }
+    }
+}
+
+private struct TopicBoardPreview: View {
+    @EnvironmentObject var model: Model
+    let mod: ModInfo
+    let isDark: Bool
+
+    private func setting(_ key: String, fallback: String) -> String {
+        guard let spec = mod.settings.first(where: { $0.key == key }) else { return fallback }
+        return model.value(mod, spec) as? String ?? fallback
+    }
+
+    var body: some View {
+        let layout = setting("defaultLayout", fallback: "bubble")
+        let appearance = setting("appearance", fallback: "auto")
+        let shortcut = ShortcutCodec.displayLabel(setting("toggleShortcut", fallback: "Alt+KeyT"))
+        let dark = appearance == "night" ? true : (appearance == "herbarium" ? false : isDark)
+
+        let bg = dark ? Color(hex: "#151C21") : Color(hex: "#F4F1E6")
+        let surface = dark ? Color(hex: "#1C252C") : Color(hex: "#FBF9F1")
+        let border = dark ? Color.white.opacity(0.11) : Color(hex: "#445646").opacity(0.16)
+        let ink = dark ? Color(hex: "#EAEFE9") : Color(hex: "#2E3A32")
+        let muted = dark ? Color(hex: "#98A9AE") : Color(hex: "#666F63")
+        let workC = dark ? Color(hex: "#283E4D") : Color(hex: "#B4C3CC")
+        let createC = dark ? Color(hex: "#4A3226") : Color(hex: "#DFB899")
+        let toolC = dark ? Color(hex: "#24404A") : Color(hex: "#A3C4CE")
+        let exploreC = dark ? Color(hex: "#223F38") : Color(hex: "#A5C9BE")
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Topics · 关注空间")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(ink)
+                Spacer()
+                if !shortcut.isEmpty {
+                    Text(shortcut)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(muted)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(surface, in: RoundedRectangle(cornerRadius: 4))
+                }
+                Text(layout == "bubble" ? "Bubble 面积" : "规整网格")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(muted)
+            }
+
+            if layout == "bubble" {
+                HStack(spacing: 6) {
+                    topicMiniTile(name: "核心工作", share: "42%", color: workC, ink: ink, muted: muted,
+                                  sessions: [("重构权限模块", Color(hex: "#38BDF8")), ("低峰跑批监控", Color(hex: "#A855F7"))])
+                        .frame(maxWidth: .infinity)
+                    VStack(spacing: 6) {
+                        topicMiniTile(name: "产品与创作", share: "32%", color: createC, ink: ink, muted: muted,
+                                      sessions: [("新版交互打磨", Color(hex: "#F59E0B"))])
+                        HStack(spacing: 6) {
+                            topicMiniTile(name: "工具", share: "14%", color: toolC, ink: ink, muted: muted, sessions: [])
+                            topicMiniTile(name: "探索", share: "12%", color: exploreC, ink: ink, muted: muted, sessions: [])
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(height: 112)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                    topicMiniTile(name: "核心工作", share: "2", color: workC, ink: ink, muted: muted,
+                                  sessions: [("重构权限模块", Color(hex: "#38BDF8"))])
+                    topicMiniTile(name: "产品与创作", share: "1", color: createC, ink: ink, muted: muted,
+                                  sessions: [("新版交互打磨", Color(hex: "#F59E0B"))])
+                    topicMiniTile(name: "工具", share: "0", color: toolC, ink: ink, muted: muted, sessions: [])
+                    topicMiniTile(name: "探索", share: "0", color: exploreC, ink: ink, muted: muted, sessions: [])
+                }
+            }
+
+            HStack(spacing: 6) {
+                Text("未归类会话")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(muted)
+                Spacer()
+                Text("拖拽归入上方 Topic ↗")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(muted.opacity(0.8))
+            }
+            HStack(spacing: 6) {
+                ForEach(["接口压测报告", "文档整理记录"], id: \.self) { label in
+                    HStack(spacing: 5) {
+                        Circle().fill(Color(hex: "#22C55E")).frame(width: 5, height: 5)
+                        Text(label).font(.system(size: 10.5)).foregroundStyle(ink).lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(surface, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(border))
+                }
+            }
+        }
+        .padding(10)
+        .background(bg, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(border))
+    }
+
+    private func topicMiniTile(
+        name: String,
+        share: String,
+        color: Color,
+        ink: Color,
+        muted: Color,
+        sessions: [(String, Color)]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+                Spacer(minLength: 2)
+                Text(share).font(.system(size: 9.5, design: .monospaced)).foregroundStyle(muted)
+            }
+            ForEach(sessions, id: \.0) { s in
+                HStack(spacing: 4) {
+                    Circle().fill(s.1).frame(width: 4.5, height: 4.5)
+                    Text(s.0).font(.system(size: 9.5)).foregroundStyle(ink.opacity(0.9)).lineLimit(1)
+                }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2.5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(color, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
     }
 }
 
