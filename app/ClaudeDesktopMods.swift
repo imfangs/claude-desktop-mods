@@ -901,14 +901,32 @@ final class Model: ObservableObject {
             text: b.textContent?.trim()
           })) : [];
           const rows = typeof window.__cdmStatusDebug === 'function' ? window.__cdmStatusDebug() : [];
-          const styledRows = [...document.querySelectorAll('[data-ssg-state]')].map(el => ({
-            state: el.getAttribute('data-ssg-state'),
-            timer: el.querySelector('[data-ssg-timer]')?.textContent || null,
-            stale: el.querySelector('[data-ssg-timer]')?.getAttribute('data-ssg-stale') || null,
-            hasOrbit: Boolean(el.querySelector(':scope > [data-ssg-orbit]')),
-            hasBgDot: Boolean(el.querySelector('[data-ssg-bg-dot]')),
-            title: el.querySelector('[data-row-main-button]')?.textContent?.trim()?.slice(0, 40) || ''
-          }));
+          const styledRows = [...document.querySelectorAll('[data-ssg-state]')].map(el => {
+            const r = el.getBoundingClientRect();
+            const meta = el.querySelector(':scope > [data-ssg-meta]');
+            const mr = meta?.getBoundingClientRect();
+            const dec = el.querySelector('[data-row-decoration]');
+            const dr = dec?.getBoundingClientRect();
+            const dot = el.querySelector('.df-tab-dot-running, [data-attention], [role="status"], [data-cds="Pulse"]');
+            const dotR = dot?.getBoundingClientRect();
+            return {
+              state: el.getAttribute('data-ssg-state'),
+              timer: el.querySelector('[data-ssg-timer]')?.textContent || null,
+              stale: el.querySelector('[data-ssg-timer]')?.getAttribute('data-ssg-stale') || null,
+              hasOrbit: Boolean(el.querySelector(':scope > [data-ssg-orbit]')),
+              hasBgDot: Boolean(el.querySelector('[data-ssg-bg-dot]')),
+              rowRect: { x: Math.round(r.x), w: Math.round(r.width), right: Math.round(r.right) },
+              metaRect: mr ? { x: Math.round(mr.x), w: Math.round(mr.width), right: Math.round(mr.right) } : null,
+              decRect: dr ? { x: Math.round(dr.x), w: Math.round(dr.width), right: Math.round(dr.right) } : null,
+              dotRect: dotR ? { x: Math.round(dotR.x), w: Math.round(dotR.width), right: Math.round(dotR.right) } : null,
+              children: [...el.children].map(c => ({
+                tag: c.tagName,
+                attrs: [...c.attributes].map(a => a.name).filter(n => n.startsWith('data-') || n === 'role'),
+                rect: (() => { const b = c.getBoundingClientRect(); return { x: Math.round(b.x), w: Math.round(b.width), right: Math.round(b.right) }; })()
+              })),
+              title: el.querySelector('[data-row-main-button]')?.textContent?.trim()?.slice(0, 40) || ''
+            };
+          });
           return {
             ok: true,
             at: new Date().toISOString(),

@@ -2,6 +2,14 @@
 
 Color-codes each individual session row in Claude's Code sidebar by live status — including idle sessions that still have a background command or loop running — with a sticky top status summary bar, one-click jump, elapsed duration timers, and moving-light / shimmer / pulse / breathing / loading-bar / sparks animations.
 
+<p align="center">
+  <img src="preview.png" alt="Session Status Glow in Claude's sidebar" width="360">
+</p>
+
+<p align="center">
+  <img src="../../docs/animations-demo.gif" alt="6 animation styles preview" width="640">
+</p>
+
 ## Features
 
 - **6 live states**

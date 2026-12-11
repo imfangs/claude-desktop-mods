@@ -5,7 +5,7 @@
 为 macOS 版 **Claude Desktop** 打造的侧边栏增强与模块化定制框架，附带轻量级菜单栏应用，支持**实时动态预览、免重启热重载、页面重载自动补注入**。不修改 `Claude.app` 本体，不破坏应用签名。
 
 <p align="center">
-  <img src="docs/app-installed.png" alt="Claude Desktop Mods 应用界面" width="560">
+  <img src="docs/sidebar-showcase.png" alt="深色与浅色模式下的侧边栏 6 状态着色、顶部胶囊汇总条与计时芯片效果" width="760">
 </p>
 
 > **非官方项目。** 与 Anthropic 无关；全部扩展均通过 Claude Desktop 自带的 Developer Mode 与 DevTools 运行，`Claude.app` 与对话数据本身不会被修改。
@@ -18,6 +18,10 @@
 
 给侧边栏里的**每一条会话行**按实时状态着不同颜色，并配独立动效，并发开十几个会话也能用余光一眼分清优先级：
 
+<p align="center">
+  <img src="docs/animations-demo.gif" alt="6 种实时动效演示：流光环绕、光带扫过、脉冲光晕、呼吸底色、底部流光条、星火微粒" width="680">
+</p>
+
 | 状态 | 默认配色 | 动效与标识 | 识别来源 |
 | --- | --- | --- | --- |
 | **运行中（Running）** | 天蓝 `#38BDF8` | 流光环绕 / 扫光 / 脉冲 / 呼吸 / 进度条 / 星火（7 选 1） | 原生 `.df-tab-dot-running`、`data-attention`、状态标签 |
@@ -28,8 +32,12 @@
 | **空闲（Idle）** | 无着色 | 保持原厂清爽样式 | 默认态 |
 
 - **顶部吸顶状态胶囊汇总条 + 一键跳转**：仅在有活跃会话时出现于侧边栏顶部（按 `等你 → 出错 → 运行 → 后台 → 未读` 排列）。点击任意胶囊即可循环跳转到下一条该状态会话，自动展开被折叠的分组或 `Color Tabs` 的“Show more”，平滑滚动居中、闪一下高亮环并直接切入该会话。
-- **轻量耗时标尺 + 超时提醒**：在 `运行中` / `后台` / `等你` 会话右侧显示紧凑等宽计时芯片（如 `45s`、`3m`、`18m`），起始时间持久化在 `localStorage`（热重载不归零），鼠标悬停时自动淡出不遮挡原生按钮；运行或后台超过设定阈值（默认 `15 min`）会亮琥珀提醒（如 `18m!`）。
+- **轻量耗时标尺 + 超时提醒**：在 `运行中` / `后台` / `等你` 会话右侧显示紧凑等宽计时芯片（如 `45s`、`3m`、`18m`），自动避开原生浮动状态点零重叠，起始时间持久化在 `localStorage`（热重载不归零），鼠标悬停时自动淡出不遮挡原生按钮；运行或后台超过设定阈值（默认 `15 min`）会亮琥珀提醒（如 `18m!`）。
 - **4 套配色 × 4 种行样式 × 3 档强度**：支持 Classic / Warm Claude / Vivid / Soft pastel 配色，色条+底色 / 纯底色 / 仅左侧色条 / 轮廓描边自由组合。
+
+<p align="center">
+  <img src="docs/palettes-styles.png" alt="4 套状态配色方案与 4 种行高亮样式对比" width="700">
+</p>
 
 ### 2. 项目彩色卡片（[Color Tabs](mods/color-tabs)）
 
@@ -44,6 +52,10 @@
 展开 `Session Status Glow` 或 `Color Tabs` 的设置后，无需先点 **Apply**、也不用等真实会话触发各种状态，顶部会 60fps 实时渲染：
 - 顶部状态胶囊汇总条、全部 6 种会话状态行、耗时芯片与超时态、全部运行/后台动效；
 - 右上角支持一键切换**深色底 / 浅色底**，提前核对两种外观下的对比度。
+
+<p align="center">
+  <img src="docs/app-live-preview.png" alt="菜单栏应用内置实时预览卡片与免重启热重载入口" width="720">
+</p>
 
 ### 4. 免重启热重载 + 自动化闭环验证
 
@@ -69,7 +81,7 @@ python3 dev_loop.py verify   # 仅回读当前运行中的 Mod 与各会话行�
 
 | Mod | 说明 | 预览 |
 | --- | --- | --- |
-| [Session Status Glow](mods/session-status-glow) | 单条会话 6 状态着色（含后台命令检测）、顶部吸顶胶囊条与一键跳转、耗时标尺与超时提醒、多种运行/后台动效 | 应用内实时动态预览 |
+| [Session Status Glow](mods/session-status-glow) | 单条会话 6 状态着色（含后台命令检测）、顶部吸顶胶囊条与一键跳转、耗时标尺与超时提醒、多种运行/后台动效 | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow 预览" width="200"> |
 | [Color Tabs](mods/color-tabs) | 将侧边栏各项目与定时任务变成带 Lucide 图标的彩色分组块，支持折叠条数与块级运行动效 | <img src="mods/color-tabs/preview.png" alt="Color Tabs 预览" width="200"> |
 
 想写自己的 Mod？请参考 [CONTRIBUTING.md](CONTRIBUTING.md)。
