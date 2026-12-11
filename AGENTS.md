@@ -23,8 +23,8 @@
 
 ## 当前状态（2026-12-11）
 
-- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.6.0` + `session-status-glow@1.3.2` + `dev_loop.py all`：
-  - 新增**优先级收件箱快捷键清队列**（默认左手 2 键 ``⌥` `` / ``⌥⇧` ``，兼容 macOS 死键拦截；并在 App 中内置原生 `shortcut` 按键录制控件 `ShortcutRecorder`，支持点击自定义任意修饰键组合、一键关闭与恢复默认）：严格按 **`failed → waiting → unread → running → background`** 顺序切换活跃会话；
+- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.6.1` + `session-status-glow@1.3.3` + `dev_loop.py all`：
+  - 新增**优先级收件箱快捷键清队列**（默认左手 2 键 ``⌥` `` / ``⌥⇧` ``，兼容 macOS 死键拦截；并在 App 中内置原生 `ShortcutRecorder` 控件，不屏蔽修饰键，同时支持任意组合键、单独轻点左/右修饰键 `<280ms` 与双击修饰键，一键关闭/恢复默认）：严格按 **`failed → waiting → unread → running → background`** 顺序切换活跃会话；
   - 切入后自动定位**应开始阅读的区块**（报错卡 / 审批与提问卡 / 未读最终答复 `Prose` 正文开头 / 运行中与后台最新进展行），并施加 **2.6s 柔和上浮 + 状态底色呼吸 + 扫光** 动效及顶部队列浮标；
   - 实时预览卡已同步显示 `⚡ 下一条` 与目标区块浮动高亮预览；
   - 计时芯片零重叠与全套无隐私 README 展示图/GIF 均已完成真机核验。

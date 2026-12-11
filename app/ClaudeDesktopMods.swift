@@ -1716,11 +1716,24 @@ enum ShortcutCodec {
         123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp",
     ]
 
+    static let modifierKeyCodeToWebCode: [UInt16: (code: String, flag: NSEvent.ModifierFlags)] = [
+        58: ("AltLeft", .option),
+        61: ("AltRight", .option),
+        55: ("MetaLeft", .command),
+        54: ("MetaRight", .command),
+        59: ("ControlLeft", .control),
+        62: ("ControlRight", .control),
+        56: ("ShiftLeft", .shift),
+        60: ("ShiftRight", .shift),
+    ]
+
     private static let webCodeLabels: [String: String] = [
         "Backquote": "`", "Tab": "Tab", "Space": "Space", "Minus": "-", "Equal": "=",
         "BracketLeft": "[", "BracketRight": "]", "Backslash": "\\", "Semicolon": ";",
         "Quote": "'", "Comma": ",", "Period": ".", "Slash": "/",
         "ArrowUp": "↑", "ArrowDown": "↓", "ArrowLeft": "←", "ArrowRight": "→",
+        "AltLeft": "左⌥", "AltRight": "右⌥", "MetaLeft": "左⌘", "MetaRight": "右⌘",
+        "ControlLeft": "左⌃", "ControlRight": "右⌃", "ShiftLeft": "左⇧", "ShiftRight": "右⇧",
     ]
 
     private static let legacyMap: [String: String] = [
@@ -1749,6 +1762,14 @@ enum ShortcutCodec {
 
     static func displayLabel(_ raw: String) -> String {
         if raw.isEmpty || raw == "none" { return "" }
+        if raw.hasPrefix("Solo:") {
+            let code = String(raw.dropFirst(5))
+            return webCodeLabels[code] ?? code
+        }
+        if raw.hasPrefix("Double:") {
+            let code = String(raw.dropFirst(7))
+            return "双击\(webCodeLabels[code] ?? code)"
+        }
         let norm = legacyMap[raw] ?? raw
         let parts = norm.split(separator: "+").map(String.init)
         guard let code = parts.last else { return "" }
@@ -1776,7 +1797,11 @@ struct ShortcutRecorder: View {
     @Binding var value: String
     let defaultValue: String
     @State private var recording = false
+    @State private var promptText = "Press shortcut…"
     @State private var monitor: Any?
+    @State private var pendingModDown: (keyCode: UInt16, webCode: String, dirty: Bool)?
+    @State private var waitingDoubleCode: String?
+    @State private var soloCommitWork: DispatchWorkItem?
 
     private var label: String { ShortcutCodec.displayLabel(value) }
 
@@ -1785,17 +1810,17 @@ struct ShortcutRecorder: View {
             Button {
                 recording ? stopRecording() : startRecording()
             } label: {
-                Text(recording ? "Press shortcut…" : (label.isEmpty ? "Off · 点击录制" : label))
+                Text(recording ? promptText : (label.isEmpty ? "Off · 点击录制" : label))
                     .font(.system(size: 12, weight: .medium, design: recording ? .default : .monospaced))
                     .foregroundStyle(recording ? Color.accent : (label.isEmpty ? Color.muted : Color.primary))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .frame(minWidth: 96)
+                    .frame(minWidth: 108)
                     .background(recording ? Color.accentWash : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
                     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(recording ? Color.accent : Color.outline, lineWidth: recording ? 1.4 : 1))
             }
             .buttonStyle(.plain)
-            .help("点击后按下任意组合键（需含 ⌥ / ⌘ / ⌃）；按 Esc 取消")
+            .help("点击后按任意组合键，或轻点/双击单个修饰键（如左 ⌥）；按 Esc 取消")
 
             if !label.isEmpty && !recording {
                 Button {
@@ -1827,30 +1852,76 @@ struct ShortcutRecorder: View {
     private func startRecording() {
         stopRecording()
         recording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Escape cancels recording without changing value
-            if event.keyCode == 53 {
-                stopRecording()
+        promptText = "Press shortcut…"
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+            if event.type == .keyDown {
+                cancelPendingSolo()
+                pendingModDown = nil
+                // Escape cancels recording without changing value
+                if event.keyCode == 53 {
+                    stopRecording()
+                    return nil
+                }
+                // Delete/Backspace clears the shortcut
+                if (event.keyCode == 51 || event.keyCode == 117)
+                    && event.modifierFlags.intersection([.control, .option, .command]).isEmpty {
+                    value = "none"
+                    stopRecording()
+                    return nil
+                }
+                if let encoded = ShortcutCodec.encode(event: event) {
+                    value = encoded
+                    stopRecording()
+                    return nil
+                }
                 return nil
             }
-            // Delete/Backspace clears the shortcut
-            if (event.keyCode == 51 || event.keyCode == 117)
-                && event.modifierFlags.intersection([.control, .option, .command]).isEmpty {
-                value = "none"
-                stopRecording()
-                return nil
-            }
-            if let encoded = ShortcutCodec.encode(event: event) {
-                value = encoded
-                stopRecording()
-                return nil
+
+            // Handle standalone modifier tap / double-tap via .flagsChanged
+            guard let modInfo = ShortcutCodec.modifierKeyCodeToWebCode[event.keyCode] else { return event }
+            let activeMods = event.modifierFlags.intersection([.control, .option, .shift, .command])
+            let isDown = activeMods.contains(modInfo.flag)
+            if isDown {
+                let onlyThisMod = activeMods == modInfo.flag
+                pendingModDown = (event.keyCode, modInfo.code, !onlyThisMod)
+                if !onlyThisMod { cancelPendingSolo() }
+            } else if let down = pendingModDown, down.keyCode == event.keyCode {
+                pendingModDown = nil
+                if down.dirty { return nil }
+                // Second clean tap on the same modifier within 340ms -> Double-tap shortcut
+                if waitingDoubleCode == down.webCode {
+                    cancelPendingSolo()
+                    value = "Double:\(down.webCode)"
+                    stopRecording()
+                    return nil
+                }
+                // First clean tap -> wait 340ms for a possible second tap, otherwise commit Solo tap
+                cancelPendingSolo()
+                waitingDoubleCode = down.webCode
+                let shortName = ShortcutCodec.displayLabel("Solo:\(down.webCode)")
+                promptText = "\(shortName)（再按=双击）"
+                let work = DispatchWorkItem {
+                    value = "Solo:\(down.webCode)"
+                    stopRecording()
+                }
+                soloCommitWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.34, execute: work)
             }
             return nil
         }
     }
 
+    private func cancelPendingSolo() {
+        soloCommitWork?.cancel()
+        soloCommitWork = nil
+        waitingDoubleCode = nil
+    }
+
     private func stopRecording() {
+        cancelPendingSolo()
+        pendingModDown = nil
         recording = false
+        promptText = "Press shortcut…"
         if let m = monitor {
             NSEvent.removeMonitor(m)
             monitor = nil

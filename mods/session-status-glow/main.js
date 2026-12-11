@@ -79,10 +79,23 @@ function activate(api) {
     BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";",
     Quote: "'", Comma: ",", Period: ".", Slash: "/",
     ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→",
+    AltLeft: "左⌥", AltRight: "右⌥", MetaLeft: "左⌘", MetaRight: "右⌘",
+    ControlLeft: "左⌃", ControlRight: "右⌃", ShiftLeft: "左⇧", ShiftRight: "右⇧",
   };
 
   function parseShortcutSpec(raw) {
     if (!raw || raw === "none") return null;
+    if (raw.startsWith("Solo:") || raw.startsWith("Double:")) {
+      const isDouble = raw.startsWith("Double:");
+      const code = raw.slice(isDouble ? 7 : 5).trim();
+      if (!code) return null;
+      const base = CODE_LABELS[code] || code;
+      return {
+        kind: isDouble ? "double-mod" : "solo-mod",
+        code,
+        label: isDouble ? `双击${base}` : base,
+      };
+    }
     const legacy = {
       "alt+backquote": "Alt+Backquote",
       "alt+tab": "Alt+Tab",
@@ -97,6 +110,7 @@ function activate(api) {
     const code = parts[parts.length - 1];
     const mods = new Set(parts.slice(0, -1).map((m) => m.toLowerCase()));
     const spec = {
+      kind: "combo",
       meta: mods.has("meta") || mods.has("cmd") || mods.has("command"),
       ctrl: mods.has("control") || mods.has("ctrl"),
       alt: mods.has("alt") || mods.has("option"),
@@ -1027,32 +1041,81 @@ function activate(api) {
     return { jumped: true, key: chosen.key, state: chosen.state, index: pickIdx + 1, total: queue.length };
   }
 
-  function matchShortcut(event) {
-    if (!PARSED_SHORTCUT) return 0;
+  function matchComboShortcut(event) {
+    if (!PARSED_SHORTCUT || PARSED_SHORTCUT.kind !== "combo") return 0;
     const s = PARSED_SHORTCUT;
     if (event.metaKey !== s.meta || event.ctrlKey !== s.ctrl || event.altKey !== s.alt) return 0;
-    // Exact forward match
     if (event.code === s.code && event.shiftKey === s.shift) return 1;
-    // Natural reverse match: adding Shift when primary shortcut has no Shift
     if (!s.shift && event.shiftKey && event.code === s.code) return -1;
-    // Paired reverse keys (e.g. ] -> [, . -> ,, J -> K)
     const pairs = { BracketRight: "BracketLeft", Period: "Comma", KeyJ: "KeyK", ArrowRight: "ArrowLeft", ArrowDown: "ArrowUp" };
     if (event.shiftKey === s.shift && pairs[s.code] && event.code === pairs[s.code]) return -1;
     return 0;
   }
 
+  // Solo / double-tap modifier state machine (ignores holds >= 280ms, combos and mouse drags)
+  let modTap = null;
+  let lastModTapAt = 0;
+
+  function onPointerDown() {
+    if (modTap) modTap.dirty = true;
+  }
+
   function onKeyDown(event) {
+    if (PARSED_SHORTCUT && (PARSED_SHORTCUT.kind === "solo-mod" || PARSED_SHORTCUT.kind === "double-mod")) {
+      if (event.code === PARSED_SHORTCUT.code) {
+        if (event.repeat) {
+          if (modTap) modTap.dirty = true;
+          return;
+        }
+        const otherMods =
+          (event.metaKey && !PARSED_SHORTCUT.code.startsWith("Meta")) ||
+          (event.ctrlKey && !PARSED_SHORTCUT.code.startsWith("Control")) ||
+          (event.altKey && !PARSED_SHORTCUT.code.startsWith("Alt")) ||
+          (event.shiftKey && !PARSED_SHORTCUT.code.startsWith("Shift"));
+        modTap = { code: event.code, at: Date.now(), dirty: otherMods };
+        return;
+      }
+      if (modTap) modTap.dirty = true;
+      return;
+    }
+
     if (event.repeat) return;
-    const dir = matchShortcut(event);
+    const dir = matchComboShortcut(event);
     if (!dir) return;
-    // macOS treats Option+Backquote (and some Option+letter combos) as dead keys, so allow Alt combos
-    // even when isComposing briefly flips true.
     if (event.isComposing && !event.altKey) return;
     event.preventDefault();
     event.stopPropagation();
     triageStep(dir);
   }
+
+  function onKeyUp(event) {
+    if (!PARSED_SHORTCUT || !modTap) return;
+    if (event.code !== modTap.code) return;
+    const tap = modTap;
+    modTap = null;
+    const heldMs = Date.now() - tap.at;
+    if (tap.dirty || heldMs > 280) return;
+    if (PARSED_SHORTCUT.kind === "solo-mod") {
+      triageStep(1);
+    } else if (PARSED_SHORTCUT.kind === "double-mod") {
+      const now = Date.now();
+      if (now - lastModTapAt <= 340) {
+        lastModTapAt = 0;
+        triageStep(1);
+      } else {
+        lastModTapAt = now;
+      }
+    }
+  }
+
+  function onWindowBlur() {
+    modTap = null;
+  }
+
   window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("keyup", onKeyUp, true);
+  window.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("blur", onWindowBlur);
 
   function summaryMountHost() {
     const navScroll = document.querySelector(".dframe-nav-scroll");
@@ -1215,6 +1278,9 @@ function activate(api) {
   api.watch(apply);
   api.onCleanup(() => {
     window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("keyup", onKeyUp, true);
+    window.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("blur", onWindowBlur);
     clearInterval(bgPoll);
     clearTimeout(focusClearTimer);
     clearTimeout(pendingLocateTimer);
