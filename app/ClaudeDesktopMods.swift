@@ -202,9 +202,40 @@ enum Automation {
 }
 
 enum Key {
+    static let a: CGKeyCode = 0
+    static let v: CGKeyCode = 9
     static let i: CGKeyCode = 34
     static let p: CGKeyCode = 35
     static let enter: CGKeyCode = 36
+    static let delete: CGKeyCode = 51
+}
+
+private struct PasteboardSnapshot {
+    let items: [[NSPasteboard.PasteboardType: Data]]
+
+    static func capture() -> PasteboardSnapshot {
+        let pb = NSPasteboard.general
+        let saved: [[NSPasteboard.PasteboardType: Data]] = (pb.pasteboardItems ?? []).map { item in
+            var dict: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) { dict[type] = data }
+            }
+            return dict
+        }
+        return PasteboardSnapshot(items: saved)
+    }
+
+    func restore() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        guard !items.isEmpty else { return }
+        let restored = items.map { dict -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for (type, data) in dict { item.setData(data, forType: type) }
+            return item
+        }
+        pb.writeObjects(restored)
+    }
 }
 
 /// Notes a step of running mods, with the time, for when they don't show up.
@@ -341,6 +372,14 @@ final class Model: ObservableObject {
     /// from a snippet whose runtime takes them.
     @Published private var ranMods = false
     @Published private var snippetTakesLiveSettings = false
+    /// Versions hot-reloaded into the running Claude (overrides Preferences' older snippet versions).
+    @Published private var hotLoadedVersions: [String: String]?
+    /// True once a full hot-reload bundle has primed window.__cdmAssets in this Claude process.
+    private var hotAssetsPrimed = false
+    /// True once DevTools Console paste warning is known to be unlocked for this Claude process.
+    private var selfXssCleared = false
+    /// When true, silently persist the latest bundle into Preferences once Claude terminates.
+    @Published var needsPersistOnQuit = false
     /// Keeps Claude's pages visible to Accessibility while the launch watches its page.
     private var keepWebPagesShown = false
     /// Set while mods wait for Claude's page, at launch or after a reload.
@@ -395,6 +434,28 @@ final class Model: ObservableObject {
             guard app?.bundleIdentifier == claudeBundleID else { return }
             Task { @MainActor in await self?.applyAfterLaunch() }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == claudeBundleID else { return }
+            Task { @MainActor in await self?.handleClaudeQuit() }
+        }
+    }
+
+    private func handleClaudeQuit() async {
+        hotAssetsPrimed = false
+        selfXssCleared = false
+        hotLoadedVersions = nil
+        ranMods = false
+        guard needsPersistOnQuit else { return }
+        // Give Electron a moment to finish flushing its own Preferences file before writing.
+        try? await Task.sleep(for: .milliseconds(700))
+        guard claude == nil else { return }
+        let result = await runScript("install.py", arguments: ["--write-only"])
+        needsPersistOnQuit = false
+        log("Persisted hot-reloaded mods on Claude quit: \(result)")
+        refresh()
     }
 
     func refresh() {
@@ -410,12 +471,20 @@ final class Model: ObservableObject {
         let snippet = installedSnippets().first { $0["name"] as? String == "cdm" }
         snippetInstalled = snippet != nil
         let bundle = snippet?["content"] as? String ?? ""
-        snippetTakesLiveSettings = bundle.contains("__cdm.configure")
-        let modsLine = bundle.split(separator: "\n").first { $0.hasPrefix("// Mods: ") } ?? ""
-        loadedVersions = Dictionary(modsLine.dropFirst(9).split(separator: ", ").compactMap { item in
-            let parts = item.split(separator: "@")
-            return parts.count == 2 ? (String(parts[0]), String(parts[1])) : nil
-        }, uniquingKeysWith: { first, _ in first })
+        if hotLoadedVersions == nil {
+            snippetTakesLiveSettings = bundle.contains("__cdm.configure")
+            let modsLine = bundle.split(separator: "\n").first { $0.hasPrefix("// Mods: ") } ?? ""
+            loadedVersions = Dictionary(modsLine.dropFirst(9).split(separator: ", ").compactMap { item in
+                let parts = item.split(separator: "@")
+                return parts.count == 2 ? (String(parts[0]), String(parts[1])) : nil
+            }, uniquingKeysWith: { first, _ in first })
+        }
+        if !selfXssCleared {
+            let preferences = readJSON(claudeData.appendingPathComponent("Preferences"))
+            let devtools = (preferences?["electron"] as? [String: Any])?["devtools"] as? [String: Any]
+            let dtPrefs = devtools?["preferences"] as? [String: Any]
+            if (dtPrefs?["disable-self-xss-warning"] as? String) == "true" { selfXssCleared = true }
+        }
     }
 
     private func readJSON(_ url: URL) -> [String: Any]? {
@@ -533,6 +602,118 @@ final class Model: ObservableObject {
         for id in changes.keys { applied[id] = current[id] }
         appliedSettings["mods"] = applied
         message = "Applied in Claude."
+    }
+
+    /// Whether hot reload can inject the latest bundle directly into the running Claude window.
+    var canHotReload: Bool {
+        developerMode && claudeRunning && Automation.isAllowed
+    }
+
+    /// Rebuilds the latest runtime + enabled mods bundle from disk and injects it directly into
+    /// the running Claude Desktop window without restarting Claude or interrupting active sessions.
+    func hotReloadMods() async {
+        guard developerMode else {
+            message = "Turn on Developer Mode once (Restart Claude) before hot reloading."
+            return
+        }
+        guard claudeRunning else {
+            message = "Open Claude first."
+            return
+        }
+        loadMods()
+        save()
+
+        let enabledMods = installed.filter(isOn)
+        var bundleText: String?
+        let useFastBundle = hotAssetsPrimed && !enabledMods.isEmpty
+        if !enabledMods.isEmpty {
+            busy = "Bundling mods…"
+            let arg = useFastBundle ? "--hot-bundle" : "--bundle-only"
+            let buildOutput = await runScript("install.py", arguments: [arg])
+            let bundleName = useFastBundle ? "dist/cdm-hot.js" : "dist/cdm.js"
+            let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent(bundleName)
+            guard buildOutput == "Done.",
+                  let text = try? String(contentsOf: bundleURL, encoding: .utf8),
+                  !text.isEmpty else {
+                busy = nil
+                message = buildOutput == "Done." ? "Couldn't read built bundle." : buildOutput
+                return
+            }
+            bundleText = text
+        }
+
+        let pasteSnapshot = PasteboardSnapshot.capture()
+        defer { pasteSnapshot.restore() }
+
+        let needUnlock = !selfXssCleared && bundleText != nil
+        let sent = await inDevTools("Hot-reloading mods…") { pid, devTools in
+            Automation.press(Key.p, [.maskCommand, .maskShift], to: pid)
+            guard await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30), {
+                Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
+            }) else { return false }
+            Automation.type("Show Console", to: pid)
+            try? await Task.sleep(for: .milliseconds(200))
+            Automation.press(Key.enter, to: pid)
+            guard await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30), {
+                Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid)
+            }) else { return false }
+
+            if let code = bundleText {
+                let pb = NSPasteboard.general
+                if needUnlock {
+                    // Trigger & clear Chromium DevTools' one-time "allow pasting" gate automatically.
+                    pb.clearContents()
+                    pb.setString("void 0", forType: .string)
+                    Automation.press(Key.v, .maskCommand, to: pid)
+                    try? await Task.sleep(for: .milliseconds(140))
+                    Automation.type("allow pasting", to: pid)
+                    try? await Task.sleep(for: .milliseconds(90))
+                    Automation.press(Key.enter, to: pid)
+                    try? await Task.sleep(for: .milliseconds(160))
+                    Automation.press(Key.a, .maskCommand, to: pid)
+                    try? await Task.sleep(for: .milliseconds(40))
+                    Automation.press(Key.delete, [], to: pid)
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+                pb.clearContents()
+                pb.setString(code, forType: .string)
+                Automation.press(Key.v, .maskCommand, to: pid)
+                // Give CodeMirror time to ingest the pasted bundle before hitting Enter.
+                let pasteWaitMs = useFastBundle ? 260 : 750
+                try? await Task.sleep(for: .milliseconds(pasteWaitMs))
+                Automation.press(Key.enter, to: pid)
+                try? await Task.sleep(for: .milliseconds(450))
+            } else {
+                Automation.type("window.__cdm?.destroy()", to: pid)
+                try? await Task.sleep(for: .milliseconds(150))
+                Automation.press(Key.enter, to: pid)
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            return true
+        }
+
+        Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
+        guard sent else { return }
+
+        if bundleText != nil {
+            selfXssCleared = true
+            hotAssetsPrimed = true
+            ranMods = true
+            snippetTakesLiveSettings = true
+        } else {
+            ranMods = false
+        }
+        let versions = Dictionary(uniqueKeysWithValues: enabledMods.map { ($0.id, $0.version) })
+        hotLoadedVersions = versions
+        loadedVersions = versions
+        appliedSettings = modSettings
+        needsPersistOnQuit = true
+        let mode = bundleText == nil ? "cleared" : (useFastBundle ? "fast" : "full")
+        let kb = (bundleText?.utf8.count ?? 0) / 1024
+        log("Hot-reloaded mods (\(mode), \(kb) KB)")
+        message = bundleText == nil
+            ? "Mods stopped in Claude (no restart)."
+            : "Hot-reloaded in Claude (\(kb) KB, no restart)."
     }
 
     private func update(_ mod: ModInfo, _ change: (inout [String: Any]) -> Void) {
@@ -683,6 +864,9 @@ final class Model: ObservableObject {
     func setEnabled(_ on: Bool) async {
         busy = on ? "Turning on mods…" : "Turning off mods…"
         message = nil
+        needsPersistOnQuit = false
+        hotLoadedVersions = nil
+        hotAssetsPrimed = false
         await quitClaude()
         // The scripts write Claude's settings while it's closed, then reopen it.
         let output = await runScript(on ? "install.py" : "uninstall.py")
@@ -924,11 +1108,11 @@ final class Model: ObservableObject {
             .first(where: FileManager.default.isExecutableFile(atPath:))
     }
 
-    private func runScript(_ name: String) async -> String {
+    private func runScript(_ name: String, arguments: [String] = []) async -> String {
         guard let python else { return "Python 3 wasn't found." }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = [(repoPath as NSString).appendingPathComponent(name)]
+        process.arguments = [(repoPath as NSString).appendingPathComponent(name)] + arguments
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -2098,6 +2282,10 @@ struct ContentView: View {
                     Spacer()
                     // Running again needs no restart: it recovers mods Claude dropped, say after an update.
                     if model.enabled {
+                        Button("Hot reload") { Task { await model.hotReloadMods() } }
+                            .buttonStyle(AppButtonStyle(prominent: true))
+                            .disabled(model.busy != nil || !model.canHotReload)
+                            .help("Rebuild and reload latest mod code without restarting Claude")
                         Button("Run now") { Task { await model.applyMods() } }
                             .buttonStyle(AppButtonStyle())
                             .disabled(model.busy != nil || !model.claudeRunning)
@@ -2151,6 +2339,15 @@ struct ContentView: View {
                          : "\(model.pendingChanges) changes, no restart needed")
                     Spacer(minLength: 8)
                     Button("Apply") { Task { await model.applyLiveSettings() } }
+                        .buttonStyle(AppButtonStyle())
+                } else if model.pendingChanges > 0, model.canHotReload {
+                    Image(systemName: "bolt.fill")
+                    Text(model.pendingChanges == 1 ? "1 change ready (no restart needed)"
+                         : "\(model.pendingChanges) changes ready (no restart needed)")
+                    Spacer(minLength: 8)
+                    Button("Hot reload") { Task { await model.hotReloadMods() } }
+                        .buttonStyle(AppButtonStyle(prominent: true))
+                    Button("Restart Claude") { Task { await model.applyChanges() } }
                         .buttonStyle(AppButtonStyle())
                 } else if model.pendingChanges > 0 {
                     Image(systemName: "arrow.clockwise")
@@ -2258,7 +2455,8 @@ struct MenuContent: View {
             Divider()
         }
         if model.enabled, model.claudeRunning {
-            Button("Run mods now") { Task { await model.applyMods() } }
+            Button("Hot reload mods (no restart)") { Task { await model.hotReloadMods() } }
+            Button("Run saved snippet") { Task { await model.applyMods() } }
         }
         Button("Check for updates") { Task { await model.checkForUpdates() } }
         Button("Open Claude Desktop Mods…") {

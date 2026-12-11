@@ -246,6 +246,21 @@ function claudeDesktopMods(mods, builtAt) {
     }
   };
 
+  const assetCache = (window.__cdmAssets ??= {});
+  const resolveAssets = (mod) => {
+    const cached = (assetCache[mod.id] ??= {});
+    const resolved = {};
+    for (const [name, value] of Object.entries(mod.assets ?? {})) {
+      if (value !== null && value !== undefined) {
+        cached[name] = value;
+        resolved[name] = value;
+      } else if (cached[name] !== undefined) {
+        resolved[name] = cached[name];
+      }
+    }
+    return resolved;
+  };
+
   const running = new Map();
   const start = (mod) => {
     const cleanups = [];
@@ -254,7 +269,7 @@ function claudeDesktopMods(mods, builtAt) {
       id: mod.id,
       version: mod.version,
       settings: { ...mod.settings, ...liveSettings(mod) },
-      assets: mod.assets,
+      assets: resolveAssets(mod),
       sidebar,
       storage: {
         get(key) {
