@@ -56,13 +56,13 @@ function activate(api) {
   };
 
   // Priority order for inbox triage:
-  // 1) failed (unblock broken work first), 2) waiting (unblock AI waiting on you), 3) unread (review finished results)
-  const TRIAGE_ORDER = ["failed", "waiting", "unread"];
+  // 1) failed, 2) waiting, 3) unread, 4) running, 5) background
+  const TRIAGE_ORDER = ["failed", "waiting", "unread", "running", "background"];
   const STATE_META = {
     failed: { label: "报错", hint: "定位到异常位置" },
     waiting: { label: "待输入", hint: "定位到待处理卡片" },
     unread: { label: "未读", hint: "从这里开始阅读" },
-    running: { label: "运行", hint: "正在执行中" },
+    running: { label: "运行中", hint: "定位到最新进展" },
     background: { label: "后台", hint: "后台命令运行中" },
   };
 
@@ -771,6 +771,15 @@ function activate(api) {
       if (nextStep) return { el: nextStep.closest('[data-transcript-row], [data-turn-box], section, div') || nextStep, block: "center" };
     }
 
+    // 2.5 Running / background: jump straight to the latest live progress row at the bottom
+    if (state === "running" || state === "background") {
+      if (tRows.length) {
+        const latest = tRows[tRows.length - 1];
+        return { el: latest, block: "end" };
+      }
+      return null;
+    }
+
     // 3. Unread (or waiting fallback with prose question): find the final substantial assistant Prose
     // after the last user message; if none yet (e.g. a queued user message sits at the bottom),
     // fall back to the latest visible AssistantMessage across the transcript.
@@ -917,12 +926,12 @@ function activate(api) {
   }
 
   function buildTriageQueue() {
-    const byState = { failed: [], waiting: [], unread: [] };
+    const byState = { failed: [], waiting: [], unread: [], running: [], background: [] };
     for (const row of sidebar.rows()) {
       const st = sidebar.rowState(row);
       if (st in byState) byState[st].push({ row, state: st, key: row.getAttribute("data-row-key") || "" });
     }
-    return [...byState.failed, ...byState.waiting, ...byState.unread];
+    return [...byState.failed, ...byState.waiting, ...byState.unread, ...byState.running, ...byState.background];
   }
 
   function triageStep(direction = 1) {
@@ -946,14 +955,10 @@ function activate(api) {
 
     const queue = buildTriageQueue();
     if (!queue.length) {
-      const allRows = sidebar.rows();
-      const runningN = allRows.filter((r) => sidebar.rowState(r) === "running").length;
-      const bgN = allRows.filter((r) => sidebar.rowState(r) === "background").length;
-      const tail = [runningN ? `${runningN} 运行中` : "", bgN ? `${bgN} 后台` : ""].filter(Boolean).join(" · ");
       showToast({
         color: colors.unread,
-        badge: "✓ 待处理已清空",
-        title: tail || "当前没有报错、待输入或未读会话",
+        badge: "✓ 当前无活跃会话",
+        title: "没有报错、待输入、未读或运行中的会话",
         hint: "",
       });
       return { jumped: false, queueLength: 0 };
@@ -1060,8 +1065,9 @@ function activate(api) {
     }
     summaryEl.hidden = false;
 
-    const inboxCount = (counts.failed || 0) + (counts.waiting || 0) + (counts.unread || 0);
-    const topPriority = counts.failed ? "failed" : (counts.waiting ? "waiting" : (counts.unread ? "unread" : null));
+    const inboxCount = (counts.failed || 0) + (counts.waiting || 0) + (counts.unread || 0)
+      + (counts.running || 0) + (counts.background || 0);
+    const topPriority = TRIAGE_ORDER.find((st) => (counts[st] || 0) > 0) || null;
     const sig = `${inboxCount}|${topPriority || ""}|` + activeItems.map((it) => `${it.key}:${counts[it.key]}`).join(",");
     if (summaryEl.dataset.sig === sig) return;
     summaryEl.dataset.sig = sig;
@@ -1073,7 +1079,7 @@ function activate(api) {
       nextBtn.setAttribute("data-ssg-next-btn", "");
       nextBtn.style.setProperty("--next-color", colors[topPriority]);
       const kbd = SHORTCUT_LABELS[SHORTCUT];
-      nextBtn.title = `按优先级（报错→待输入→未读）切到下一条${kbd ? ` (${kbd})` : ""}`;
+      nextBtn.title = `按优先级（报错→待输入→未读→运行中→后台）切到下一条${kbd ? ` (${kbd})` : ""}`;
       nextBtn.textContent = kbd ? `⚡ 下一条 ${kbd}` : "⚡ 下一条";
       nextBtn.addEventListener("click", () => triageStep(1));
       summaryEl.appendChild(nextBtn);
