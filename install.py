@@ -18,6 +18,7 @@ MODS = os.path.join(HERE, "mods")
 SETTINGS = os.path.join(HERE, "settings.json")
 BUNDLE = os.path.join(HERE, "dist", "cdm.js")
 HOT_BUNDLE = os.path.join(HERE, "dist", "cdm-hot.js")
+HOT_ASSETS = os.path.join(HERE, "dist", "cdm-assets.json")
 SNIPPET_NAME = "cdm"
 # Snippets earlier versions installed, removed so they don't run alongside the bundle.
 OLD_SNIPPET_NAMES = ["claude-colors"]
@@ -147,6 +148,15 @@ def build_bundle(reuse_large_assets=False, output_path=None):
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, "w") as f:
         f.write(bundle)
+    if reuse_large_assets:
+        large_assets = {}
+        for folder, manifest in enabled:
+            for name, path in manifest.get("assets", {}).items():
+                raw = read_text(os.path.join(folder, path))
+                if len(raw) > 32_768:
+                    large_assets.setdefault(manifest["id"], {})[name] = json.loads(raw)
+        with open(HOT_ASSETS, "w") as f:
+            json.dump(large_assets, f, separators=(",", ":"), ensure_ascii=False)
     return bundle, [manifest["id"] for _, manifest in enabled]
 
 
