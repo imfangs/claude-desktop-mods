@@ -1,9 +1,10 @@
 // Session Status Glow: color-codes individual sidebar session rows by live state
-// (running, waiting/needs-input, unread, failed) and adds moving-light, shimmer,
-// pulse, breathing, loading-bar or sparks animations to running sessions.
+// (running, background command, waiting/needs-input, unread, failed) and adds moving-light,
+// shimmer, pulse, breathing, loading-bar or sparks animations.
 function activate(api) {
   const { sidebar } = api;
   const ANIMATION = api.settings.runningAnimation;
+  const BG_ANIMATION = api.settings.backgroundAnimation ?? "breathe";
   const ROW_STYLE = api.settings.rowStyle;
   const PALETTE_KEY = api.settings.palette;
   const INTENSITY_KEY = api.settings.intensity;
@@ -13,24 +14,28 @@ function activate(api) {
   const PALETTES = {
     traffic: {
       running: "#38BDF8",
+      background: "#A855F7",
       waiting: "#F59E0B",
       unread: "#22C55E",
       failed: "#EF4444",
     },
     claude: {
       running: "#D97757",
+      background: "#B48EAD",
       waiting: "#EAB308",
       unread: "#4ADE80",
       failed: "#E05252",
     },
     neon: {
       running: "#00D4FF",
+      background: "#C084FC",
       waiting: "#FFD60A",
       unread: "#00E676",
       failed: "#FF3B6B",
     },
     soft: {
       running: "#60A5FA",
+      background: "#C4B5FD",
       waiting: "#FBBF24",
       unread: "#6EE7B7",
       failed: "#F87171",
@@ -85,101 +90,75 @@ function activate(api) {
       }`,
   };
 
-  const RUNNING_CSS = {
-    pulse: `
-      @keyframes ssg-pulse {
-        50% {
-          box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ssg-color) 85%, transparent),
-                      0 0 10px color-mix(in srgb, var(--ssg-color) ${level.glow}%, transparent);
-        }
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        [data-ssg-state="running"] { animation: ssg-pulse 2.0s ease-in-out infinite; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        [data-ssg-state="running"] {
-          box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ssg-color) 70%, transparent);
-        }
-      }`,
-    shimmer: `
-      @keyframes ssg-shimmer {
-        from { background-position: 160% 0; }
-        to { background-position: -60% 0; }
-      }
-      [data-ssg-state="running"] {
-        background-image: linear-gradient(
-          105deg,
-          transparent 32%,
-          color-mix(in srgb, var(--ssg-color) ${level.shimmer}%, transparent) 50%,
-          transparent 68%
-        ) !important;
-        background-size: 240% 100% !important;
-        background-repeat: no-repeat !important;
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        [data-ssg-state="running"] { animation: ssg-shimmer 2.1s linear infinite; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        [data-ssg-state="running"] {
-          background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent) !important;
-        }
-      }`,
-    breathe: `
-      @keyframes ssg-breathe {
-        50% {
-          background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent);
-          box-shadow: inset 3px 0 0 0 var(--ssg-color),
-                      0 0 8px color-mix(in srgb, var(--ssg-color) ${Math.round(level.glow * 0.75)}%, transparent);
-        }
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        [data-ssg-state="running"] { animation: ssg-breathe 2.4s ease-in-out infinite; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        [data-ssg-state="running"] {
-          background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent) !important;
-        }
-      }`,
-    bar: `
-      @keyframes ssg-bar {
-        from { background-position: -70% 100%; }
-        to { background-position: 170% 100%; }
-      }
-      [data-ssg-state="running"] {
-        background-image: linear-gradient(90deg, transparent, var(--ssg-color), transparent) !important;
-        background-size: 42% 2px !important;
-        background-position: -70% 100% !important;
-        background-repeat: no-repeat !important;
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        [data-ssg-state="running"] { animation: ssg-bar 1.5s ease-in-out infinite; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        [data-ssg-state="running"] {
-          background-image: linear-gradient(var(--ssg-color), var(--ssg-color)) !important;
-          background-size: 100% 2px !important;
-          background-position: 0 100% !important;
-        }
-      }`,
-    sparks: `
-      @keyframes ssg-ember {
-        0% { bottom: -3px; transform: translateX(0) scale(1); opacity: 0; }
-        20% { opacity: 0.95; }
-        100% { bottom: var(--rise); transform: translateX(var(--drift)) scale(0.3); opacity: 0; }
-      }
-      [data-ssg-state="running"] { isolation: isolate; }
-      [data-ssg-sparks] {
-        position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none;
-      }
-      [data-ssg-sparks] i {
-        position: absolute; left: var(--x); width: var(--size); height: var(--size); border-radius: 50%;
-        background: var(--ssg-color); box-shadow: 0 0 5px var(--ssg-color); opacity: 0;
-        animation: ssg-ember var(--duration) ease-out var(--delay) infinite;
-      }
-      @media (prefers-reduced-motion: reduce) {
-        [data-ssg-sparks] { display: none; }
-      }`,
-  };
+  function animCss(stateName, kind, slow) {
+    const sel = `[data-ssg-state="${stateName}"]`;
+    const durPulse = slow ? "2.8s" : "2.0s";
+    const durShimmer = slow ? "2.8s" : "2.1s";
+    const durBreathe = slow ? "3.2s" : "2.4s";
+    const durBar = slow ? "2.2s" : "1.5s";
+    switch (kind) {
+      case "pulse":
+        return `
+          @media (prefers-reduced-motion: no-preference) {
+            ${sel} { animation: ssg-pulse ${durPulse} ease-in-out infinite; }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            ${sel} { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ssg-color) 70%, transparent); }
+          }`;
+      case "shimmer":
+        return `
+          ${sel} {
+            background-image: linear-gradient(
+              105deg,
+              transparent 32%,
+              color-mix(in srgb, var(--ssg-color) ${level.shimmer}%, transparent) 50%,
+              transparent 68%
+            ) !important;
+            background-size: 240% 100% !important;
+            background-repeat: no-repeat !important;
+          }
+          @media (prefers-reduced-motion: no-preference) {
+            ${sel} { animation: ssg-shimmer ${durShimmer} linear infinite; }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent) !important; }
+          }`;
+      case "breathe":
+        return `
+          @media (prefers-reduced-motion: no-preference) {
+            ${sel} { animation: ssg-breathe ${durBreathe} ease-in-out infinite; }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent) !important; }
+          }`;
+      case "bar":
+        return `
+          ${sel} {
+            background-image: linear-gradient(90deg, transparent, var(--ssg-color), transparent) !important;
+            background-size: 42% 2px !important;
+            background-position: -70% 100% !important;
+            background-repeat: no-repeat !important;
+          }
+          @media (prefers-reduced-motion: no-preference) {
+            ${sel} { animation: ssg-bar ${durBar} ease-in-out infinite; }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            ${sel} {
+              background-image: linear-gradient(var(--ssg-color), var(--ssg-color)) !important;
+              background-size: 100% 2px !important;
+              background-position: 0 100% !important;
+            }
+          }`;
+      case "sparks":
+        return `
+          ${sel} { isolation: isolate; }
+          @media (prefers-reduced-motion: reduce) {
+            ${sel} [data-ssg-sparks] { display: none; }
+          }`;
+      default:
+        return "";
+    }
+  }
 
   const WAITING_CSS = WAITING_PULSE
     ? `
@@ -203,6 +182,8 @@ function activate(api) {
       }
       [data-row-key][data-ssg-state="running"] [data-row-main-button],
       [data-row-key] [data-ssg-state="running"] [data-row-main-button],
+      [data-row-key][data-ssg-state="background"] [data-row-main-button],
+      [data-row-key] [data-ssg-state="background"] [data-row-main-button],
       [data-row-key][data-ssg-state="waiting"] [data-row-main-button],
       [data-row-key] [data-ssg-state="waiting"] [data-row-main-button],
       [data-row-key][data-ssg-state="failed"] [data-row-main-button],
@@ -212,19 +193,73 @@ function activate(api) {
     : "";
 
   api.css(`
+    @keyframes ssg-pulse {
+      50% {
+        box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ssg-color) 85%, transparent),
+                    0 0 10px color-mix(in srgb, var(--ssg-color) ${level.glow}%, transparent);
+      }
+    }
+    @keyframes ssg-shimmer {
+      from { background-position: 160% 0; }
+      to { background-position: -60% 0; }
+    }
+    @keyframes ssg-breathe {
+      50% {
+        background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent);
+        box-shadow: inset 3px 0 0 0 var(--ssg-color),
+                    0 0 8px color-mix(in srgb, var(--ssg-color) ${Math.round(level.glow * 0.75)}%, transparent);
+      }
+    }
+    @keyframes ssg-bar {
+      from { background-position: -70% 100%; }
+      to { background-position: 170% 100%; }
+    }
+    @keyframes ssg-ember {
+      0% { bottom: -3px; transform: translateX(0) scale(1); opacity: 0; }
+      20% { opacity: 0.95; }
+      100% { bottom: var(--rise); transform: translateX(var(--drift)) scale(0.3); opacity: 0; }
+    }
+    @keyframes ssg-bg-dot {
+      0%, 100% { opacity: 0.45; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.15); }
+    }
+
     [data-ssg-state] {
       position: relative;
       border-radius: var(--df-radius-pill, 8px);
       transition: background-color 180ms ease, box-shadow 180ms ease;
     }
-    [data-ssg-state="running"] { --ssg-color: ${colors.running}; }
-    [data-ssg-state="waiting"] { --ssg-color: ${colors.waiting}; }
-    [data-ssg-state="unread"]  { --ssg-color: ${colors.unread}; }
-    [data-ssg-state="failed"]  { --ssg-color: ${colors.failed}; }
+    [data-ssg-state="running"]    { --ssg-color: ${colors.running}; }
+    [data-ssg-state="background"] { --ssg-color: ${colors.background}; }
+    [data-ssg-state="waiting"]    { --ssg-color: ${colors.waiting}; }
+    [data-ssg-state="unread"]     { --ssg-color: ${colors.unread}; }
+    [data-ssg-state="failed"]     { --ssg-color: ${colors.failed}; }
+
+    /* Small breathing indicator dot on the right for background-command sessions (Claude draws none). */
+    [data-ssg-bg-dot] {
+      position: absolute; right: 10px; top: 50%; margin-top: -3px;
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--ssg-color);
+      box-shadow: 0 0 6px color-mix(in srgb, var(--ssg-color) 70%, transparent);
+      pointer-events: none; z-index: 2;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ssg-bg-dot] { animation: ssg-bg-dot 2.2s ease-in-out infinite; }
+    }
+
+    [data-ssg-sparks] {
+      position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none;
+    }
+    [data-ssg-sparks] i {
+      position: absolute; left: var(--x); width: var(--size); height: var(--size); border-radius: 50%;
+      background: var(--ssg-color); box-shadow: 0 0 5px var(--ssg-color); opacity: 0;
+      animation: ssg-ember var(--duration) ease-out var(--delay) infinite;
+    }
 
     ${ROW_STYLE_CSS[ROW_STYLE] ?? ROW_STYLE_CSS["tint-bar"]}
     ${TITLE_TINT_CSS}
-    ${RUNNING_CSS[ANIMATION] ?? ""}
+    ${animCss("running", ANIMATION, false)}
+    ${animCss("background", BG_ANIMATION, true)}
     ${WAITING_CSS}
 
     [data-ssg-orbit] {
@@ -266,7 +301,8 @@ function activate(api) {
       const r = Math.min(rowRadius(parent), h / 2);
       const perimeter = Math.max(2 * (w + h - 3) - (8 - 2 * Math.PI) * r, 40);
       const dash = Math.min(ORBIT_DASH, perimeter * 0.32);
-      const phase = ((orbitPhases.get(orbit.dataset.key) || 0) + (ORBIT_SPEED * elapsed) / perimeter) % 1;
+      const speed = orbit.dataset.slow === "1" ? ORBIT_SPEED * 0.65 : ORBIT_SPEED;
+      const phase = ((orbitPhases.get(orbit.dataset.key) || 0) + (speed * elapsed) / perimeter) % 1;
       orbitPhases.set(orbit.dataset.key, phase);
       orbit.style.setProperty("--ssg-radius", `${r}px`);
       orbit.firstChild.style.strokeDasharray = `${dash} ${Math.max(perimeter - dash, 1)}`;
@@ -276,9 +312,9 @@ function activate(api) {
     if (!orbitFrame) lastFrameTime = null;
   }
 
-  function updateOrbit(row, isRunning, rowKey) {
+  function updateOrbit(row, active, rowKey, slow) {
     let orbit = row.querySelector(":scope > [data-ssg-orbit]");
-    if (!isRunning) {
+    if (!active) {
       orbit?.remove();
       return;
     }
@@ -290,14 +326,15 @@ function activate(api) {
       orbit.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "rect"));
       row.appendChild(orbit);
     }
+    orbit.dataset.slow = slow ? "1" : "0";
     if (!orbitFrame && !reducedMotion.matches) orbitFrame = requestAnimationFrame(stepOrbits);
   }
 
   const between = (min, max) => (min + Math.random() * (max - min)).toFixed(2);
 
-  function updateSparks(row, isRunning) {
+  function updateSparks(row, active) {
     let sparks = row.querySelector(":scope > [data-ssg-sparks]");
-    if (!isRunning) {
+    if (!active) {
       sparks?.remove();
       return;
     }
@@ -314,6 +351,21 @@ function activate(api) {
     row.appendChild(sparks);
   }
 
+  function updateBgDot(row, active) {
+    let dot = row.querySelector(":scope > [data-ssg-bg-dot]");
+    if (!active) {
+      dot?.remove();
+      return;
+    }
+    if (!dot) {
+      dot = document.createElement("span");
+      dot.setAttribute("data-ssg-bg-dot", "");
+      dot.setAttribute("aria-hidden", "true");
+      dot.title = "Background command running";
+      row.appendChild(dot);
+    }
+  }
+
   function apply() {
     const activeRows = new Set();
     for (const row of sidebar.rows()) {
@@ -326,12 +378,15 @@ function activate(api) {
       } else if (target.getAttribute("data-ssg-state") !== state) {
         target.setAttribute("data-ssg-state", state);
       }
-      const isRunning = state === "running";
-      if (ANIMATION === "orbit") updateOrbit(target, isRunning, rowKey);
-      else target.querySelector(":scope > [data-ssg-orbit]")?.remove();
 
-      if (ANIMATION === "sparks") updateSparks(target, isRunning);
-      else target.querySelector(":scope > [data-ssg-sparks]")?.remove();
+      const wantOrbit = (state === "running" && ANIMATION === "orbit")
+        || (state === "background" && BG_ANIMATION === "orbit");
+      updateOrbit(target, wantOrbit, rowKey, state === "background");
+
+      const wantSparks = state === "running" && ANIMATION === "sparks";
+      updateSparks(target, wantSparks);
+
+      updateBgDot(target, state === "background");
     }
 
     for (const stale of document.querySelectorAll("[data-ssg-state]")) {
@@ -339,6 +394,7 @@ function activate(api) {
         stale.removeAttribute("data-ssg-state");
         stale.querySelector(":scope > [data-ssg-orbit]")?.remove();
         stale.querySelector(":scope > [data-ssg-sparks]")?.remove();
+        stale.querySelector(":scope > [data-ssg-bg-dot]")?.remove();
       }
     }
   }
@@ -348,6 +404,7 @@ function activate(api) {
     key: row.getAttribute("data-row-key"),
     title: row.querySelector("[data-row-main-button]")?.textContent?.trim()?.slice(0, 40) || "",
     state: sidebar.rowState(row),
+    bg: sidebar.rowBackground(row),
     dots: [...row.querySelectorAll('[role="status"], [role="img"], .status-dot, [data-cds="Pulse"], [class*="df-tab-dot"], [data-attention]')].map((el) => ({
       tag: el.tagName,
       cls: typeof el.className === "string" ? el.className : "",
@@ -357,11 +414,15 @@ function activate(api) {
     })),
   }));
 
+  // Background activity flips in React state without mutating sidebar DOM, so poll lightly.
+  const bgPoll = setInterval(apply, 2000);
+
   api.watch(apply);
   api.onCleanup(() => {
+    clearInterval(bgPoll);
     cancelAnimationFrame(orbitFrame);
     delete window.__cdmStatusDebug;
-    document.querySelectorAll("[data-ssg-orbit], [data-ssg-sparks]").forEach((el) => el.remove());
+    document.querySelectorAll("[data-ssg-orbit], [data-ssg-sparks], [data-ssg-bg-dot]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
   });
   apply();

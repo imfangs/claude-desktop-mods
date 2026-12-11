@@ -1362,6 +1362,7 @@ private struct SessionStatusGlowPreview: View {
 
     private struct PaletteColors {
         let running: Color
+        let background: Color
         let waiting: Color
         let unread: Color
         let failed: Color
@@ -1379,17 +1380,17 @@ private struct SessionStatusGlowPreview: View {
     private func paletteColors(_ key: String) -> PaletteColors {
         switch key {
         case "claude":
-            return PaletteColors(running: Color(hex: "#D97757"), waiting: Color(hex: "#EAB308"),
-                                 unread: Color(hex: "#4ADE80"), failed: Color(hex: "#E05252"))
+            return PaletteColors(running: Color(hex: "#D97757"), background: Color(hex: "#B48EAD"),
+                                 waiting: Color(hex: "#EAB308"), unread: Color(hex: "#4ADE80"), failed: Color(hex: "#E05252"))
         case "neon":
-            return PaletteColors(running: Color(hex: "#00D4FF"), waiting: Color(hex: "#FFD60A"),
-                                 unread: Color(hex: "#00E676"), failed: Color(hex: "#FF3B6B"))
+            return PaletteColors(running: Color(hex: "#00D4FF"), background: Color(hex: "#C084FC"),
+                                 waiting: Color(hex: "#FFD60A"), unread: Color(hex: "#00E676"), failed: Color(hex: "#FF3B6B"))
         case "soft":
-            return PaletteColors(running: Color(hex: "#60A5FA"), waiting: Color(hex: "#FBBF24"),
-                                 unread: Color(hex: "#6EE7B7"), failed: Color(hex: "#F87171"))
+            return PaletteColors(running: Color(hex: "#60A5FA"), background: Color(hex: "#C4B5FD"),
+                                 waiting: Color(hex: "#FBBF24"), unread: Color(hex: "#6EE7B7"), failed: Color(hex: "#F87171"))
         default:
-            return PaletteColors(running: Color(hex: "#38BDF8"), waiting: Color(hex: "#F59E0B"),
-                                 unread: Color(hex: "#22C55E"), failed: Color(hex: "#EF4444"))
+            return PaletteColors(running: Color(hex: "#38BDF8"), background: Color(hex: "#A855F7"),
+                                 waiting: Color(hex: "#F59E0B"), unread: Color(hex: "#22C55E"), failed: Color(hex: "#EF4444"))
         }
     }
 
@@ -1406,6 +1407,7 @@ private struct SessionStatusGlowPreview: View {
 
     var body: some View {
         let animation = setting("runningAnimation", fallback: "orbit")
+        let bgAnimation = setting("backgroundAnimation", fallback: "breathe")
         let rowStyle = setting("rowStyle", fallback: "tint-bar")
         let palette = paletteColors(setting("palette", fallback: "traffic"))
         let level = intensityLevels(setting("intensity", fallback: "medium"))
@@ -1428,7 +1430,7 @@ private struct SessionStatusGlowPreview: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(mutedText)
                     Spacer()
-                    Text(animation)
+                    Text("\(animation) · bg:\(bgAnimation)")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(mutedText.opacity(0.8))
                 }
@@ -1451,12 +1453,27 @@ private struct SessionStatusGlowPreview: View {
                     time: t
                 )
                 previewRow(
+                    title: "低峰期跑批（后台命令）",
+                    tag: "后台",
+                    state: "background",
+                    color: palette.background,
+                    dotColor: palette.background,
+                    animation: bgAnimation,
+                    rowStyle: rowStyle,
+                    level: level,
+                    waitingPulse: waitingPulse,
+                    tintTitle: tintTitle,
+                    baseText: baseText,
+                    mutedText: mutedText,
+                    time: t
+                )
+                previewRow(
                     title: "等待确认权限与变更",
                     tag: "等你",
                     state: "waiting",
                     color: palette.waiting,
                     dotColor: palette.waiting,
-                    animation: animation,
+                    animation: "none",
                     rowStyle: rowStyle,
                     level: level,
                     waitingPulse: waitingPulse,
@@ -1471,7 +1488,7 @@ private struct SessionStatusGlowPreview: View {
                     state: "unread",
                     color: palette.unread,
                     dotColor: palette.unread,
-                    animation: animation,
+                    animation: "none",
                     rowStyle: rowStyle,
                     level: level,
                     waitingPulse: waitingPulse,
@@ -1486,7 +1503,7 @@ private struct SessionStatusGlowPreview: View {
                     state: "failed",
                     color: palette.failed,
                     dotColor: palette.failed,
-                    animation: animation,
+                    animation: "none",
                     rowStyle: rowStyle,
                     level: level,
                     waitingPulse: waitingPulse,
@@ -1501,7 +1518,7 @@ private struct SessionStatusGlowPreview: View {
                     state: "idle",
                     color: nil,
                     dotColor: mutedText.opacity(0.35),
-                    animation: animation,
+                    animation: "none",
                     rowStyle: rowStyle,
                     level: level,
                     waitingPulse: waitingPulse,
@@ -1535,14 +1552,17 @@ private struct SessionStatusGlowPreview: View {
     ) -> some View {
         let radius: CGFloat = 8
         let isRunning = state == "running"
+        let isBackground = state == "background"
+        let isActiveAnim = isRunning || isBackground
         let isWaiting = state == "waiting"
-        let wave = 0.5 - 0.5 * cos(time * 2.0 * .pi / (isRunning ? 2.2 : 2.6)) // 0...1 smooth pulse
+        let period: Double = isBackground ? 3.2 : (isRunning ? 2.2 : 2.6)
+        let wave = 0.5 - 0.5 * cos(time * 2.0 * .pi / period) // 0...1 smooth pulse
 
         let bgOpacity: Double = {
             guard color != nil else { return 0 }
             if rowStyle == "bar" { return 0 }
             let base = rowStyle == "outline" ? level.bg * 0.5 : level.bg
-            if isRunning && animation == "breathe" {
+            if isActiveAnim && animation == "breathe" {
                 return base + (level.bgBreathe - base) * wave
             }
             return base
@@ -1550,7 +1570,7 @@ private struct SessionStatusGlowPreview: View {
 
         let borderOpacity: Double = {
             guard color != nil else { return 0 }
-            if isRunning && animation == "pulse" { return 0.25 + 0.65 * wave }
+            if isActiveAnim && animation == "pulse" { return 0.25 + 0.65 * wave }
             if isWaiting && waitingPulse { return 0.22 + 0.55 * wave }
             switch rowStyle {
             case "outline": return level.border
@@ -1563,7 +1583,7 @@ private struct SessionStatusGlowPreview: View {
         let showBar = color != nil && (rowStyle == "tint-bar" || rowStyle == "bar")
         let glowRadius: CGFloat = {
             guard color != nil else { return 0 }
-            if isRunning && (animation == "pulse" || animation == "breathe") { return CGFloat(8 * wave) }
+            if isActiveAnim && (animation == "pulse" || animation == "breathe") { return CGFloat(8 * wave) }
             if isWaiting && waitingPulse { return CGFloat(6 * wave) }
             return 0
         }()
@@ -1571,16 +1591,16 @@ private struct SessionStatusGlowPreview: View {
             guard let color, tintTitle else { return baseText }
             return baseText.blended(with: color, fraction: level.text)
         }()
-        let titleWeight: Font.Weight = (tintTitle && (isRunning || isWaiting || state == "failed")) ? .medium : .regular
+        let titleWeight: Font.Weight = (tintTitle && (isRunning || isBackground || isWaiting || state == "failed")) ? .medium : .regular
 
         ZStack {
             if let color {
                 RoundedRectangle(cornerRadius: radius)
                     .fill(color.opacity(bgOpacity))
 
-                if isRunning && animation == "shimmer" {
+                if isActiveAnim && animation == "shimmer" {
                     GeometryReader { geo in
-                        let sweep = fmod(time / 2.1, 1.0)
+                        let sweep = fmod(time / (isBackground ? 2.8 : 2.1), 1.0)
                         let bandW = max(geo.size.width * 0.45, 40)
                         let x = -bandW + (geo.size.width + bandW * 2) * sweep
                         LinearGradient(
@@ -1595,9 +1615,9 @@ private struct SessionStatusGlowPreview: View {
                     .allowsHitTesting(false)
                 }
 
-                if isRunning && animation == "bar" {
+                if isActiveAnim && animation == "bar" {
                     GeometryReader { geo in
-                        let sweep = fmod(time / 1.5, 1.0)
+                        let sweep = fmod(time / (isBackground ? 2.2 : 1.5), 1.0)
                         let barW = geo.size.width * 0.42
                         let x = -barW + (geo.size.width + barW) * sweep
                         LinearGradient(
@@ -1629,11 +1649,11 @@ private struct SessionStatusGlowPreview: View {
 
                 if borderOpacity > 0 {
                     RoundedRectangle(cornerRadius: radius)
-                        .strokeBorder(color.opacity(borderOpacity), lineWidth: (isRunning && animation == "pulse") ? 1.5 : 1)
+                        .strokeBorder(color.opacity(borderOpacity), lineWidth: (isActiveAnim && animation == "pulse") ? 1.5 : 1)
                 }
 
-                if isRunning && animation == "orbit" {
-                    OrbitOverlay(color: color, radius: radius, phase: time / 2.6, dashFraction: 0.24, lineWidth: 1.5)
+                if isActiveAnim && animation == "orbit" {
+                    OrbitOverlay(color: color, radius: radius, phase: time / (isBackground ? 3.8 : 2.6), dashFraction: 0.24, lineWidth: 1.5)
                 }
             }
 
@@ -1641,7 +1661,7 @@ private struct SessionStatusGlowPreview: View {
                 Circle()
                     .fill(dotColor)
                     .frame(width: 6, height: 6)
-                    .opacity(isRunning ? (0.45 + 0.55 * wave) : 1.0)
+                    .opacity(isActiveAnim ? (0.45 + 0.55 * wave) : 1.0)
                 Text(title)
                     .font(.system(size: 12, weight: titleWeight))
                     .foregroundStyle(titleColor)
