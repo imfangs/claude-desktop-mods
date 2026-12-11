@@ -168,7 +168,13 @@ enum Automation {
     static func isFocused(_ window: AXUIElement, of pid: pid_t) -> Bool {
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &value)
-        return value.map { CFEqual($0, window) } ?? false
+        guard let focused = value else { return false }
+        return CFEqual(focused, window)
+    }
+
+    static func focusWindow(_ window: AXUIElement) {
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
 
     /// Shrinks the window as far as it goes, into the bottom-right corner of the main screen and
@@ -441,6 +447,16 @@ final class Model: ObservableObject {
             guard app?.bundleIdentifier == claudeBundleID else { return }
             Task { @MainActor in await self?.handleClaudeQuit() }
         }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("local.claude-desktop-mods.hot-reload"), object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.hotReloadMods() }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("local.claude-desktop-mods.verify"), object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.verifyLiveState() }
+        }
     }
 
     private func handleClaudeQuit() async {
@@ -609,6 +625,35 @@ final class Model: ObservableObject {
         developerMode && claudeRunning && Automation.isAllowed
     }
 
+    /// Ensures DevTools' Console input has keyboard focus, strictly verifying focus stays on devTools
+    /// so keystrokes can never leak into a Claude chat box.
+    private func focusDevToolsConsole(pid: pid_t, devTools: AXUIElement) async -> (ok: Bool, detail: String) {
+        for attempt in 1...3 {
+            Automation.focusWindow(devTools)
+            try? await Task.sleep(for: .milliseconds(attempt == 1 ? 260 : 350))
+            guard Automation.isFocused(devTools, of: pid) else { continue }
+            if Automation.isInConsole(of: pid) {
+                return (true, "alreadyInConsole(attempt=\(attempt))")
+            }
+            Automation.press(Key.p, [.maskCommand, .maskShift], to: pid)
+            let menuReady = await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(40)) {
+                Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
+            }
+            if !menuReady { continue }
+            Automation.type("Show Console", to: pid)
+            try? await Task.sleep(for: .milliseconds(220))
+            guard Automation.isFocused(devTools, of: pid) else { continue }
+            Automation.press(Key.enter, to: pid)
+            let consoleReady = await waitUntil(timeout: .milliseconds(1800), interval: .milliseconds(40)) {
+                Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid)
+            }
+            if consoleReady {
+                return (true, "viaCommandMenu(attempt=\(attempt))")
+            }
+        }
+        return (false, "consoleTimeout(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)))")
+    }
+
     /// Rebuilds the latest runtime + enabled mods bundle from disk and injects it directly into
     /// the running Claude Desktop window without restarting Claude or interrupting active sessions.
     func hotReloadMods() async {
@@ -625,13 +670,14 @@ final class Model: ObservableObject {
 
         let enabledMods = installed.filter(isOn)
         var bundleText: String?
-        let useFastBundle = hotAssetsPrimed && !enabledMods.isEmpty
+        var assetsText: String?
+        let needPrimeAssets = !hotAssetsPrimed && !enabledMods.isEmpty
         if !enabledMods.isEmpty {
             busy = "Bundling mods…"
-            let arg = useFastBundle ? "--hot-bundle" : "--bundle-only"
-            let buildOutput = await runScript("install.py", arguments: [arg])
-            let bundleName = useFastBundle ? "dist/cdm-hot.js" : "dist/cdm.js"
-            let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent(bundleName)
+            // Always use the compact JS bundle (~68 KB) for top-level DevTools Console execution
+            // (zero eval -> bypasses page CSP), and prime large JSON assets once via JSON.parse.
+            let buildOutput = await runScript("install.py", arguments: ["--hot-bundle"])
+            let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-hot.js")
             guard buildOutput == "Done.",
                   let text = try? String(contentsOf: bundleURL, encoding: .utf8),
                   !text.isEmpty else {
@@ -640,6 +686,12 @@ final class Model: ObservableObject {
                 return
             }
             bundleText = text
+            if needPrimeAssets {
+                let assetsURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-assets.json")
+                if let a = try? String(contentsOf: assetsURL, encoding: .utf8), a.count > 2 {
+                    assetsText = a
+                }
+            }
         }
 
         let pasteSnapshot = PasteboardSnapshot.capture()
@@ -647,75 +699,163 @@ final class Model: ObservableObject {
 
         let needUnlock = !selfXssCleared && bundleText != nil
         var stepLog = "start"
+        var verifiedMods: [String]?
+        var execError: String?
+        let sentinel = "__CDM_RELOAD_SENTINEL__"
+
         let sent = await inDevTools("Hot-reloading mods…") { pid, devTools in
-            let initialRole = Automation.focusedRole(of: pid)
-            let initialFocused = Automation.isFocused(devTools, of: pid)
-            stepLog = "opened(focused=\(initialFocused), role=\(initialRole))"
-            // If DevTools didn't already focus the Console input, open Console via Command Menu.
-            if !(initialFocused && Automation.isInConsole(of: pid)) {
-                Automation.press(Key.p, [.maskCommand, .maskShift], to: pid)
-                let menuReady = await waitUntil(timeout: .milliseconds(2500), interval: .milliseconds(30)) {
-                    Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
-                }
-                if !menuReady {
-                    stepLog += " -> cmdMenuTimeout(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)))"
-                    return false
-                }
-                Automation.type("Show Console", to: pid)
-                try? await Task.sleep(for: .milliseconds(220))
-                Automation.press(Key.enter, to: pid)
-                let consoleReady = await waitUntil(timeout: .milliseconds(2500), interval: .milliseconds(30)) {
-                    Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid)
-                }
-                if !consoleReady {
-                    stepLog += " -> consoleTimeout(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)))"
-                    return false
-                }
-            }
+            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
+            stepLog = console.detail
+            guard console.ok else { return false }
             stepLog += " -> inConsole(unlock=\(needUnlock))"
 
-            if let code = bundleText {
-                let pb = NSPasteboard.general
-                if needUnlock {
-                    // Trigger & clear Chromium DevTools' one-time "allow pasting" gate automatically.
-                    pb.clearContents()
-                    pb.setString("void 0", forType: .string)
-                    Automation.press(Key.v, .maskCommand, to: pid)
-                    try? await Task.sleep(for: .milliseconds(160))
-                    Automation.press(Key.a, .maskCommand, to: pid)
-                    try? await Task.sleep(for: .milliseconds(40))
-                    Automation.press(Key.delete, [], to: pid)
-                    try? await Task.sleep(for: .milliseconds(60))
-                    Automation.type("allow pasting", to: pid)
-                    try? await Task.sleep(for: .milliseconds(100))
-                    Automation.press(Key.enter, to: pid)
-                    try? await Task.sleep(for: .milliseconds(180))
-                    Automation.press(Key.a, .maskCommand, to: pid)
-                    try? await Task.sleep(for: .milliseconds(40))
-                    Automation.press(Key.delete, [], to: pid)
-                    try? await Task.sleep(for: .milliseconds(80))
-                }
+            let pb = NSPasteboard.general
+
+            func runSnippet(_ js: String, pasteDelayMs: Int = 240, expectPrefix: String? = nil, waitTimeoutMs: Int = 4000) async -> String? {
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return nil }
                 pb.clearContents()
-                pb.setString(code, forType: .string)
+                pb.setString(js, forType: .string)
                 Automation.press(Key.v, .maskCommand, to: pid)
-                // Give CodeMirror time to ingest the pasted bundle before hitting Enter.
-                let pasteWaitMs = useFastBundle ? 300 : 850
-                try? await Task.sleep(for: .milliseconds(pasteWaitMs))
+                try? await Task.sleep(for: .milliseconds(pasteDelayMs))
+                guard Automation.isFocused(devTools, of: pid) else { return nil }
+                if expectPrefix != nil {
+                    pb.clearContents()
+                    pb.setString(sentinel, forType: .string)
+                }
                 Automation.press(Key.enter, to: pid)
-                try? await Task.sleep(for: .milliseconds(500))
-                stepLog += " -> pasted(\(code.utf8.count)B)"
-            } else {
-                Automation.type("window.__cdm?.destroy()", to: pid)
-                try? await Task.sleep(for: .milliseconds(150))
-                Automation.press(Key.enter, to: pid)
-                try? await Task.sleep(for: .milliseconds(250))
-                stepLog += " -> destroyed"
+                if let prefix = expectPrefix {
+                    var result: String?
+                    _ = await waitUntil(timeout: .milliseconds(waitTimeoutMs), interval: .milliseconds(30)) {
+                        guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix(prefix) else { return false }
+                        result = cur
+                        return true
+                    }
+                    return result
+                }
+                try? await Task.sleep(for: .milliseconds(80))
+                return nil
             }
-            return true
+
+            func unlockSelfXss() async {
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return }
+                pb.clearContents()
+                pb.setString("void 0", forType: .string)
+                Automation.press(Key.v, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(180))
+                guard Automation.isFocused(devTools, of: pid) else { return }
+                Automation.press(Key.a, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(40))
+                Automation.press(Key.delete, [], to: pid)
+                try? await Task.sleep(for: .milliseconds(60))
+                guard Automation.isFocused(devTools, of: pid) else { return }
+                Automation.type("allow pasting", to: pid)
+                try? await Task.sleep(for: .milliseconds(120))
+                guard Automation.isFocused(devTools, of: pid) else { return }
+                Automation.press(Key.enter, to: pid)
+                try? await Task.sleep(for: .milliseconds(220))
+                guard Automation.isFocused(devTools, of: pid) else { return }
+                Automation.press(Key.a, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(40))
+                Automation.press(Key.delete, [], to: pid)
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+
+            try? await Task.sleep(for: .milliseconds(150))
+            if needUnlock {
+                await unlockSelfXss()
+            }
+
+            if let code = bundleText {
+                // Step 1 (once per Claude process): prime large JSON assets into window.__cdmAssets via
+                // lock-step Base64 chunks + JSON.parse (pure data, never hits unsafe-eval CSP).
+                if let assetsJson = assetsText {
+                    let b64 = Data(assetsJson.utf8).base64EncodedString()
+                    let chunkSize = 120_000
+                    var chunks: [String] = []
+                    var idx = b64.startIndex
+                    while idx < b64.endIndex {
+                        let end = b64.index(idx, offsetBy: chunkSize, limitedBy: b64.endIndex) ?? b64.endIndex
+                        chunks.append(String(b64[idx..<end]))
+                        idx = end
+                    }
+                    var initAck = await runSnippet("copy((window.__cdmB64=[],clear(),\"c0\"))", pasteDelayMs: 240, expectPrefix: "c0")
+                    if initAck == nil {
+                        await unlockSelfXss()
+                        initAck = await runSnippet("copy((window.__cdmB64=[],clear(),\"c0\"))", pasteDelayMs: 260, expectPrefix: "c0")
+                    }
+                    guard initAck != nil else {
+                        stepLog += " -> initFailed(pb=\(pb.string(forType: .string)?.prefix(24) ?? "nil"))"
+                        return false
+                    }
+                    for (i, chunk) in chunks.enumerated() {
+                        let want = "c\(i + 1)"
+                        let got = await runSnippet("copy((window.__cdmB64.push(\"\(chunk)\"),clear(),\"\(want)\"))", pasteDelayMs: 320, expectPrefix: want, waitTimeoutMs: 6000)
+                        guard got != nil else {
+                            stepLog += " -> assetChunkFailed(\(i + 1)/\(chunks.count))"
+                            return false
+                        }
+                    }
+                    let parseAssetsJs = """
+                    copy(JSON.stringify((() => {
+                      try {
+                        const bin = atob(window.__cdmB64.join(""));
+                        const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+                        const parsed = JSON.parse(new TextDecoder().decode(bytes));
+                        delete window.__cdmB64;
+                        window.__cdmAssets = Object.assign(window.__cdmAssets || {}, parsed);
+                        clear();
+                        return { ok: true, keys: Object.keys(parsed) };
+                      } catch (e) {
+                        delete window.__cdmB64;
+                        return { ok: false, error: String(e && e.stack || e) };
+                      }
+                    })()))
+                    """.replacingOccurrences(of: "\n", with: " ")
+                    let assetAck = await runSnippet(parseAssetsJs, pasteDelayMs: 240, expectPrefix: "{", waitTimeoutMs: 5000)
+                    guard let assetAck, assetAck.contains("\"ok\":true") else {
+                        stepLog += " -> assetParseFailed(\(assetAck ?? "nil"))"
+                        return false
+                    }
+                    stepLog += " -> assetsPrimed(\(chunks.count))"
+                }
+
+                // Step 2: paste the compact JS bundle (~68 KB) directly at Console top level (bypasses CSP).
+                let wrapped = "copy(JSON.stringify((() => { try {\n\(code)\nreturn { ok: true, mods: window.__cdm?.mods ?? [] }; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
+                var ack = await runSnippet(wrapped, pasteDelayMs: 420, expectPrefix: "{", waitTimeoutMs: 6000)
+                if ack == nil && assetsText == nil {
+                    await unlockSelfXss()
+                    ack = await runSnippet(wrapped, pasteDelayMs: 450, expectPrefix: "{", waitTimeoutMs: 6000)
+                }
+                stepLog += " -> bundleAck=\(ack != nil)"
+                if let ack, let data = ack.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if obj["ok"] as? Bool == true {
+                        verifiedMods = obj["mods"] as? [String] ?? []
+                        return true
+                    } else {
+                        execError = obj["error"] as? String ?? "unknown error"
+                        stepLog += " -> execError(\(execError ?? ""))"
+                        return false
+                    }
+                }
+                return false
+            } else {
+                let ack = await runSnippet(
+                    "copy(JSON.stringify((() => { window.__cdm?.destroy(); return { ok: true, mods: [] }; })()))",
+                    pasteDelayMs: 120, expectPrefix: "{", waitTimeoutMs: 3000
+                )
+                stepLog += " -> destroyed ack=\(ack != nil)"
+                if ack != nil {
+                    verifiedMods = []
+                    return true
+                }
+                return false
+            }
         }
 
         Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
-        guard sent else {
+        guard sent, let confirmed = verifiedMods else {
+            if let execError { message = "Hot reload error: \(execError.prefix(120))" }
             log("Hot reload failed: \(message ?? "unknown") [\(stepLog)]")
             return
         }
@@ -733,12 +873,122 @@ final class Model: ObservableObject {
         loadedVersions = versions
         appliedSettings = modSettings
         needsPersistOnQuit = true
-        let mode = bundleText == nil ? "cleared" : (useFastBundle ? "fast" : "full")
+        let mode = bundleText == nil ? "cleared" : (assetsText != nil ? "primed+hot" : "fast")
         let kb = (bundleText?.utf8.count ?? 0) / 1024
-        log("Hot-reloaded mods (\(mode), \(kb) KB)")
+        log("Hot-reloaded mods (\(mode), \(kb) KB): \(confirmed.joined(separator: ", "))")
         message = bundleText == nil
             ? "Mods stopped in Claude (no restart)."
             : "Hot-reloaded in Claude (\(kb) KB, no restart)."
+    }
+
+    /// Reads live runtime/mod DOM state out of Claude's DevTools Console into /tmp/cdm-verify.json
+    /// using DevTools' built-in copy(...) helper while preserving the user's clipboard.
+    func verifyLiveState() async {
+        let outURL = URL(fileURLWithPath: "/tmp/cdm-verify.json")
+        try? FileManager.default.removeItem(at: outURL)
+        guard canHotReload else {
+            let err = "{\"ok\":false,\"error\":\"canHotReload=false (developerMode=\(developerMode), claudeRunning=\(claudeRunning), a11y=\(Automation.isAllowed))\"}\n"
+            try? err.write(to: outURL, atomically: true, encoding: .utf8)
+            log("Verify skipped: canHotReload=false")
+            return
+        }
+
+        let probe = """
+        copy(JSON.stringify((() => {
+          const summary = document.querySelector('[data-ssg-summary]');
+          const pills = summary ? [...summary.querySelectorAll('[data-ssg-pill]')].map(b => ({
+            state: b.getAttribute('data-ssg-pill'),
+            text: b.textContent?.trim()
+          })) : [];
+          const rows = typeof window.__cdmStatusDebug === 'function' ? window.__cdmStatusDebug() : [];
+          const styledRows = [...document.querySelectorAll('[data-ssg-state]')].map(el => ({
+            state: el.getAttribute('data-ssg-state'),
+            timer: el.querySelector('[data-ssg-timer]')?.textContent || null,
+            stale: el.querySelector('[data-ssg-timer]')?.getAttribute('data-ssg-stale') || null,
+            hasOrbit: Boolean(el.querySelector(':scope > [data-ssg-orbit]')),
+            hasBgDot: Boolean(el.querySelector('[data-ssg-bg-dot]')),
+            title: el.querySelector('[data-row-main-button]')?.textContent?.trim()?.slice(0, 40) || ''
+          }));
+          return {
+            ok: true,
+            at: new Date().toISOString(),
+            url: location.href,
+            mods: window.__cdm?.mods ?? null,
+            hasAssetsCache: Boolean(window.__cdmAssets && Object.keys(window.__cdmAssets).length),
+            colorTabBlocks: document.querySelectorAll('[data-ct-section]').length,
+            summaryMounted: Boolean(summary),
+            summaryHidden: summary ? summary.hidden : null,
+            summaryParentClass: summary?.parentElement?.className?.slice?.(0, 80) || null,
+            pills,
+            styledRowCount: styledRows.length,
+            styledRows,
+            totalRows: rows.length,
+            rows: rows.slice(0, 30)
+          };
+        })()))
+        """.replacingOccurrences(of: "\n", with: " ")
+
+        let pasteSnapshot = PasteboardSnapshot.capture()
+        var captured: String?
+        let sentinel = "__CDM_VERIFY_SENTINEL__"
+        let prevFront = NSWorkspace.shared.frontmostApplication
+        let needUnlock = !selfXssCleared
+
+        let sent = await inDevTools("Verifying live mods…") { pid, devTools in
+            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
+            guard console.ok else { return false }
+
+            let pb = NSPasteboard.general
+            if needUnlock {
+                pb.clearContents()
+                pb.setString("void 0", forType: .string)
+                Automation.press(Key.v, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(160))
+                Automation.press(Key.a, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(40))
+                Automation.press(Key.delete, [], to: pid)
+                try? await Task.sleep(for: .milliseconds(60))
+                Automation.type("allow pasting", to: pid)
+                try? await Task.sleep(for: .milliseconds(100))
+                Automation.press(Key.enter, to: pid)
+                try? await Task.sleep(for: .milliseconds(180))
+                Automation.press(Key.a, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(40))
+                Automation.press(Key.delete, [], to: pid)
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+
+            pb.clearContents()
+            pb.setString(probe, forType: .string)
+            Automation.press(Key.v, .maskCommand, to: pid)
+            try? await Task.sleep(for: .milliseconds(220))
+            // Replace clipboard with sentinel right before Enter so we can detect DevTools copy() completion.
+            pb.clearContents()
+            pb.setString(sentinel, forType: .string)
+            Automation.press(Key.enter, to: pid)
+
+            _ = await waitUntil(timeout: .milliseconds(2500), interval: .milliseconds(50)) {
+                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
+                captured = cur
+                return true
+            }
+            return true
+        }
+
+        pasteSnapshot.restore()
+        if let prevFront, prevFront.bundleIdentifier != Bundle.main.bundleIdentifier {
+            prevFront.activate()
+        }
+
+        if sent, let json = captured {
+            selfXssCleared = true
+            try? (json + "\n").write(to: outURL, atomically: true, encoding: .utf8)
+            log("Verified live state (\(json.utf8.count) B)")
+        } else {
+            let err = "{\"ok\":false,\"sent\":\(sent),\"captured\":\(captured != nil),\"message\":\"\(message ?? "")\"}\n"
+            try? err.write(to: outURL, atomically: true, encoding: .utf8)
+            log("Verify failed: sent=\(sent), captured=\(captured != nil)")
+        }
     }
 
     private func update(_ mod: ModInfo, _ change: (inout [String: Any]) -> Void) {
@@ -1093,6 +1343,8 @@ final class Model: ObservableObject {
             return false
         }
         Automation.tuckAway(devTools)
+        Automation.focusWindow(devTools)
+        try? await Task.sleep(for: .milliseconds(80))
 
         let done = await steps(pid, devTools)
         // Lets DevTools hand the code to the page before its window goes.
