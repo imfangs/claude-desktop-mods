@@ -1,11 +1,14 @@
 // Session Status Glow: color-codes individual sidebar session rows by live state
-// (running, background command, waiting/needs-input, unread, failed), adds a sticky
-// top status summary bar with one-click jump, subtle elapsed duration badges with
-// stale alerts, and moving-light / shimmer / pulse / breathing / bar / sparks animations.
+// (running, background command, waiting/needs-input, unread, failed), adds a priority
+// triage shortcut (failed -> waiting -> unread) that jumps directly to the reading anchor
+// with a floating + color-wash highlight animation, a sticky top status summary bar,
+// subtle elapsed duration badges with stale alerts, and running/background animations.
 function activate(api) {
   const { sidebar } = api;
   const ANIMATION = api.settings.runningAnimation;
   const BG_ANIMATION = api.settings.backgroundAnimation ?? "breathe";
+  const SHORTCUT = api.settings.triageShortcut ?? "cmd+shift+j";
+  const FOCUS_HIGHLIGHT = api.settings.focusHighlight !== false;
   const ROW_STYLE = api.settings.rowStyle;
   const PALETTE_KEY = api.settings.palette;
   const INTENSITY_KEY = api.settings.intensity;
@@ -52,13 +55,32 @@ function activate(api) {
     vivid: { bg: 20, bgSelected: 30, bgBreathe: 38, border: 55, glow: 48, shimmer: 42, text: 44 },
   };
 
+  // Priority order for inbox triage:
+  // 1) failed (unblock broken work first), 2) waiting (unblock AI waiting on you), 3) unread (review finished results)
+  const TRIAGE_ORDER = ["failed", "waiting", "unread"];
+  const STATE_META = {
+    failed: { label: "报错", hint: "定位到异常位置" },
+    waiting: { label: "待输入", hint: "定位到待处理卡片" },
+    unread: { label: "未读", hint: "从这里开始阅读" },
+    running: { label: "运行", hint: "正在执行中" },
+    background: { label: "后台", hint: "后台命令运行中" },
+  };
+
   const SUMMARY_ORDER = [
-    { key: "waiting", label: "等你" },
     { key: "failed", label: "出错" },
+    { key: "waiting", label: "等你" },
     { key: "running", label: "运行" },
     { key: "background", label: "后台" },
     { key: "unread", label: "未读" },
   ];
+
+  const SHORTCUT_LABELS = {
+    "cmd+shift+j": "⌘⇧J",
+    "alt+bracket": "⌥]",
+    "ctrl+period": "⌃.",
+    "alt+shift+j": "⌥⇧J",
+    none: "",
+  };
 
   const TIMED_STATES = new Set(["running", "background", "waiting"]);
 
@@ -263,6 +285,52 @@ function activate(api) {
       0% { box-shadow: 0 0 0 2px var(--ssg-color, #38BDF8), 0 0 16px color-mix(in srgb, var(--ssg-color, #38BDF8) 70%, transparent); }
       100% { box-shadow: 0 0 0 0 transparent; }
     }
+    @keyframes ssg-focus-float {
+      0% {
+        transform: translateY(0) scale(1);
+        background-color: color-mix(in srgb, var(--ssg-focus-color) 0%, transparent);
+        box-shadow: inset 3px 0 0 0 transparent, 0 0 0 0 transparent;
+      }
+      14% {
+        transform: translateY(-5px) scale(1.006);
+        background-color: color-mix(in srgb, var(--ssg-focus-color) 18%, transparent);
+        box-shadow: inset 3.5px 0 0 0 var(--ssg-focus-color),
+                    inset 0 0 0 1px color-mix(in srgb, var(--ssg-focus-color) 42%, transparent),
+                    0 14px 32px -6px color-mix(in srgb, var(--ssg-focus-color) 32%, rgba(0,0,0,0.28));
+      }
+      42% {
+        transform: translateY(-3px) scale(1.003);
+        background-color: color-mix(in srgb, var(--ssg-focus-color) 12%, transparent);
+        box-shadow: inset 3.5px 0 0 0 var(--ssg-focus-color),
+                    inset 0 0 0 1px color-mix(in srgb, var(--ssg-focus-color) 30%, transparent),
+                    0 10px 24px -6px color-mix(in srgb, var(--ssg-focus-color) 22%, rgba(0,0,0,0.20));
+      }
+      68% {
+        transform: translateY(-4px) scale(1.004);
+        background-color: color-mix(in srgb, var(--ssg-focus-color) 16%, transparent);
+        box-shadow: inset 3.5px 0 0 0 var(--ssg-focus-color),
+                    inset 0 0 0 1px color-mix(in srgb, var(--ssg-focus-color) 36%, transparent),
+                    0 12px 26px -6px color-mix(in srgb, var(--ssg-focus-color) 26%, rgba(0,0,0,0.22));
+      }
+      100% {
+        transform: translateY(0) scale(1);
+        background-color: color-mix(in srgb, var(--ssg-focus-color) 0%, transparent);
+        box-shadow: inset 3px 0 0 0 transparent, 0 0 0 0 transparent;
+      }
+    }
+    @keyframes ssg-focus-sweep {
+      0% { background-position: 140% 0; }
+      100% { background-position: -60% 0; }
+    }
+    @keyframes ssg-focus-reduced {
+      0% { background-color: color-mix(in srgb, var(--ssg-focus-color) 20%, transparent); box-shadow: inset 3.5px 0 0 0 var(--ssg-focus-color); }
+      75% { background-color: color-mix(in srgb, var(--ssg-focus-color) 12%, transparent); box-shadow: inset 3.5px 0 0 0 var(--ssg-focus-color); }
+      100% { background-color: transparent; box-shadow: inset 3.5px 0 0 0 transparent; }
+    }
+    @keyframes ssg-toast-in {
+      0% { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
+      100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    }
 
     [data-ssg-state] {
       position: relative;
@@ -277,6 +345,75 @@ function activate(api) {
 
     [data-ssg-flash] {
       animation: ssg-jump-flash 1.1s ease-out !important;
+    }
+
+    /* Target reading block float + color-wash highlight inside transcript */
+    [data-ssg-focus-block] {
+      position: relative;
+      border-radius: 12px !important;
+      padding: 10px 14px !important;
+      margin-left: -14px !important;
+      margin-right: -14px !important;
+      scroll-margin-top: 34px !important;
+      will-change: transform, background-color, box-shadow;
+      background-image: linear-gradient(
+        105deg,
+        transparent 30%,
+        color-mix(in srgb, var(--ssg-focus-color) 20%, transparent) 50%,
+        transparent 70%
+      );
+      background-size: 240% 100%;
+      background-repeat: no-repeat;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ssg-focus-block] {
+        animation: ssg-focus-float 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+                   ssg-focus-sweep 1.5s ease-out 0.12s 1;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      [data-ssg-focus-block] {
+        background-image: none;
+        animation: ssg-focus-reduced 2.2s ease-out forwards;
+      }
+    }
+
+    /* Compact floating HUD toast when cycling inbox via shortcut */
+    [data-ssg-toast] {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 2147483646;
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 7px 13px; border-radius: 999px; pointer-events: none;
+      font: 500 12px/1.2 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+      color: var(--cds-text-primary, #F2F0E9);
+      background: color-mix(in srgb, var(--cds-surface-2, #232321) 92%, transparent);
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid color-mix(in srgb, var(--toast-color, #38BDF8) 46%, transparent);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+      animation: ssg-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      transition: opacity 260ms ease, transform 260ms ease;
+    }
+    [data-ssg-toast][data-hiding="1"] {
+      opacity: 0; transform: translate(-50%, -6px) scale(0.97);
+    }
+    [data-ssg-toast] .ssg-t-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--toast-color, #38BDF8);
+      box-shadow: 0 0 8px var(--toast-color, #38BDF8);
+      flex-shrink: 0;
+    }
+    [data-ssg-toast] .ssg-t-badge {
+      font-size: 11px; font-weight: 600;
+      color: var(--toast-color, #38BDF8);
+    }
+    [data-ssg-toast] .ssg-t-sub {
+      opacity: 0.72; font-size: 11.5px;
+      max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    [data-ssg-toast] .ssg-t-kbd {
+      font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 2.5px 5px; border-radius: 5px; opacity: 0.72;
+      background: color-mix(in srgb, currentColor 10%, transparent);
+      border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
     }
 
     /* Right-side compact meta container (elapsed timer + background breathing dot). */
@@ -342,7 +479,7 @@ function activate(api) {
       border: 1px solid color-mix(in srgb, currentColor 10%, transparent);
     }
     [data-ssg-summary][hidden] { display: none !important; }
-    [data-ssg-pill] {
+    [data-ssg-pill], [data-ssg-next-btn] {
       all: unset; box-sizing: border-box;
       display: inline-flex; align-items: center; gap: 4px;
       padding: 3px 7px; border-radius: 999px; cursor: pointer;
@@ -353,11 +490,17 @@ function activate(api) {
       border: 1px solid color-mix(in srgb, var(--pill-color) 28%, transparent);
       transition: background-color 120ms ease, transform 100ms ease, border-color 120ms ease;
     }
-    [data-ssg-pill]:hover {
-      background: color-mix(in srgb, var(--pill-color) 24%, transparent);
-      border-color: color-mix(in srgb, var(--pill-color) 52%, transparent);
+    [data-ssg-next-btn] {
+      --pill-color: var(--next-color, #F59E0B);
+      font-weight: 600;
+      background: color-mix(in srgb, var(--pill-color) 20%, transparent);
+      border-color: color-mix(in srgb, var(--pill-color) 42%, transparent);
     }
-    [data-ssg-pill]:active { transform: scale(0.96); }
+    [data-ssg-pill]:hover, [data-ssg-next-btn]:hover {
+      background: color-mix(in srgb, var(--pill-color) 26%, transparent);
+      border-color: color-mix(in srgb, var(--pill-color) 56%, transparent);
+    }
+    [data-ssg-pill]:active, [data-ssg-next-btn]:active { transform: scale(0.96); }
     [data-ssg-pill] i {
       width: 6px; height: 6px; border-radius: 50%;
       background: var(--pill-color); flex-shrink: 0;
@@ -538,23 +681,207 @@ function activate(api) {
     }
   }
 
-  // Track cycle index per status for one-click jump in the top summary bar.
+  // ---- Floating Toast Feedback ----
+  let toastEl = null;
+  let toastTimer = null;
+  let toastRemoveTimer = null;
+
+  function showToast({ color, badge, title, hint }) {
+    clearTimeout(toastTimer);
+    clearTimeout(toastRemoveTimer);
+    toastEl?.remove();
+    toastEl = document.createElement("div");
+    toastEl.setAttribute("data-ssg-toast", "");
+    toastEl.style.setProperty("--toast-color", color || colors.running);
+    const dot = document.createElement("span");
+    dot.className = "ssg-t-dot";
+    toastEl.appendChild(dot);
+    if (badge) {
+      const b = document.createElement("span");
+      b.className = "ssg-t-badge";
+      b.textContent = badge;
+      toastEl.appendChild(b);
+    }
+    if (title) {
+      const t = document.createElement("span");
+      t.className = "ssg-t-sub";
+      t.textContent = title;
+      toastEl.appendChild(t);
+    }
+    if (hint) {
+      const h = document.createElement("span");
+      h.className = "ssg-t-kbd";
+      h.textContent = hint;
+      toastEl.appendChild(h);
+    }
+    document.body.appendChild(toastEl);
+    toastTimer = setTimeout(() => {
+      if (!toastEl) return;
+      toastEl.setAttribute("data-hiding", "1");
+      toastRemoveTimer = setTimeout(() => {
+        toastEl?.remove();
+        toastEl = null;
+      }, 280);
+    }, 2200);
+  }
+
+  // ---- Reading Anchor Locator & Float + Color-Wash Highlight ----
+  let focusClearTimer = null;
+  let pendingLocateTimer = null;
+
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 12 && rect.height > 10;
+  }
+
+  function findReadingTarget(state) {
+    const col = document.querySelector("[data-epitaxy-chat-column]");
+    let scope = col || document;
+    let tRows = [...scope.querySelectorAll("[data-transcript-row]")].filter(isVisible);
+    if (!tRows.length && scope !== document) {
+      scope = document;
+      tRows = [...document.querySelectorAll("[data-transcript-row]")].filter(isVisible);
+    }
+
+    // 1. Failed: prefer visible error banner / alert / retry block, else last assistant row
+    if (state === "failed") {
+      const errCandidates = [
+        ...scope.querySelectorAll('[data-testid*="error"], [data-testid="failed-send-retry"], [role="alert"], [data-cds="Banner"]'),
+      ].filter(isVisible);
+      if (errCandidates.length) {
+        const lastErr = errCandidates[errCandidates.length - 1];
+        return { el: lastErr.closest("[data-transcript-row]") || lastErr, block: "center" };
+      }
+      if (tRows.length) return { el: tRows[tRows.length - 1], block: "center" };
+      return null;
+    }
+
+    // 2. Waiting: prefer interactive AskUserQuestion / approval dock / next-step box, else final assistant Prose
+    if (state === "waiting") {
+      const ask = [...document.querySelectorAll('[data-cds="AskUserQuestion"]')].filter(isVisible).pop();
+      if (ask) return { el: ask, block: "center" };
+
+      const approval = [...document.querySelectorAll('[class*="approval-dock"], [data-testid="approval-app-view"], [data-testid="approval-chip"]')]
+        .filter(isVisible).pop();
+      if (approval) return { el: approval.closest('[class*="approval-dock"]') || approval, block: "center" };
+
+      const nextStep = [...document.querySelectorAll('[data-testid="next-step-chip"], [data-testid="turn-box-dismiss"]')]
+        .filter(isVisible).pop();
+      if (nextStep) return { el: nextStep.closest('[data-transcript-row], [data-turn-box], section, div') || nextStep, block: "center" };
+    }
+
+    // 3. Unread (or waiting fallback with prose question): find the final substantial assistant Prose
+    // after the last user message; if none yet (e.g. a queued user message sits at the bottom),
+    // fall back to the latest visible AssistantMessage across the transcript.
+    let lastUserIdx = -1;
+    for (let i = tRows.length - 1; i >= 0; i--) {
+      if (tRows[i].querySelector('[data-cds="UserMessage"], [data-testid="user-message"]')) {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    const newRows = lastUserIdx >= 0 ? tRows.slice(lastUserIdx + 1) : tRows.slice(-4);
+    let candidateRows = newRows.filter((r) => r.querySelector('[data-cds="AssistantMessage"], [data-testid="assistant-message"]'));
+    if (!candidateRows.length) {
+      const allAssistants = tRows.filter((r) => r.querySelector('[data-cds="AssistantMessage"], [data-testid="assistant-message"]'));
+      candidateRows = allAssistants.length ? allAssistants.slice(-2) : (newRows.length ? newRows : tRows.slice(-1));
+    }
+
+    // Collect visible Prose blocks; prefer the last substantial Prose (>= 28 chars) so short
+    // "Let me check..." tool preambles are skipped and you land on the real final answer's start.
+    const proses = [];
+    for (const r of candidateRows) {
+      for (const p of r.querySelectorAll('[data-cds="Prose"]')) {
+        if (isVisible(p)) proses.push(p);
+      }
+    }
+    if (proses.length) {
+      const substantial = proses.filter((p) => (p.innerText || "").trim().length >= 28);
+      const chosen = substantial.length ? substantial[substantial.length - 1] : proses[proses.length - 1];
+      const h = chosen.getBoundingClientRect().height;
+      return { el: chosen, block: h > window.innerHeight * 0.55 ? "start" : "center" };
+    }
+
+    if (candidateRows.length) {
+      const lastRow = candidateRows[candidateRows.length - 1];
+      const h = lastRow.getBoundingClientRect().height;
+      return { el: lastRow, block: h > window.innerHeight * 0.55 ? "start" : "center" };
+    }
+    return null;
+  }
+
+  function applyFocusHighlight(targetInfo, state) {
+    if (!targetInfo || !targetInfo.el) return false;
+    const { el, block } = targetInfo;
+    clearTimeout(focusClearTimer);
+    document.querySelectorAll("[data-ssg-focus-block]").forEach((old) => {
+      old.removeAttribute("data-ssg-focus-block");
+      old.style.removeProperty("--ssg-focus-color");
+    });
+
+    el.scrollIntoView({ behavior: "smooth", block });
+    if (!FOCUS_HIGHLIGHT) return true;
+
+    const accent = colors[state] || colors.unread;
+    el.style.setProperty("--ssg-focus-color", accent);
+    void el.offsetWidth;
+    el.setAttribute("data-ssg-focus-block", state);
+    focusClearTimer = setTimeout(() => {
+      el.removeAttribute("data-ssg-focus-block");
+      el.style.removeProperty("--ssg-focus-color");
+    }, 2800);
+    return true;
+  }
+
+  function scheduleLocateAndHighlight(expectedSessionId, state) {
+    clearTimeout(pendingLocateTimer);
+    const started = Date.now();
+    const attempt = () => {
+      const urlMatches = !expectedSessionId || location.href.includes(expectedSessionId);
+      const target = findReadingTarget(state);
+      if (urlMatches && target) {
+        // Wait one extra paint after URL match so scroll container height settles
+        requestAnimationFrame(() => applyFocusHighlight(target, state));
+        return;
+      }
+      if (Date.now() - started < 2000) {
+        pendingLocateTimer = setTimeout(attempt, 90);
+      } else if (target) {
+        applyFocusHighlight(target, state);
+      }
+    };
+    pendingLocateTimer = setTimeout(attempt, 120);
+  }
+
+  // ---- Navigation & Priority Inbox Queue ----
   const jumpCursor = new Map();
+  const triageHistory = [];
+  let lastTriageKey = null;
   let summaryEl = null;
 
-  function revealRow(row) {
-    // Expand collapsed native section if needed
+  function cleanRowTitle(row) {
+    const raw = row.querySelector("[data-row-main-button]")?.textContent?.trim() || "";
+    return raw.replace(/\s*(Running|Awaiting input|Unread response|Waiting)\b.*$/i, "").replace(/[-]/g, "").trim();
+  }
+
+  function sessionIdFromRow(row) {
+    const key = row.getAttribute("data-row-key") || "";
+    return key.startsWith("code:") ? key.slice(5) : key;
+  }
+
+  function revealRow(row, state, shouldLocate = true) {
     const section = row.closest("[data-group-section]");
     if (section) {
       const toggle = section.querySelector("[data-group-toggle]");
       if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-      // Also expand Color Tabs "Show more" if row is hidden behind it
       if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
         const more = section.querySelector("[data-ct-more]");
         if (more && getComputedStyle(row).display === "none") more.click();
       }
     }
     const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
+    const sid = sessionIdFromRow(row);
     requestAnimationFrame(() => {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
       target.removeAttribute("data-ssg-flash");
@@ -563,6 +890,7 @@ function activate(api) {
       setTimeout(() => target.removeAttribute("data-ssg-flash"), 1200);
       const mainBtn = row.querySelector("[data-row-main-button]");
       if (mainBtn && !target.hasAttribute("data-selected")) mainBtn.click();
+      if (shouldLocate) scheduleLocateAndHighlight(sid, state);
     });
   }
 
@@ -571,15 +899,134 @@ function activate(api) {
     if (!matches.length) return;
     let idx = (jumpCursor.get(stateKey) ?? -1) + 1;
     if (idx >= matches.length) idx = 0;
-    // Skip currently selected row when there are multiple matches
     if (matches.length > 1) {
       const candidate = matches[idx];
       const target = candidate.matches("[data-row]") ? candidate : (candidate.querySelector(":scope > [data-row]") ?? candidate);
       if (target.hasAttribute("data-selected")) idx = (idx + 1) % matches.length;
     }
     jumpCursor.set(stateKey, idx);
-    revealRow(matches[idx]);
+    const chosen = matches[idx];
+    const meta = STATE_META[stateKey] || { label: stateKey, hint: "" };
+    showToast({
+      color: colors[stateKey],
+      badge: `${meta.label} · ${idx + 1}/${matches.length}`,
+      title: cleanRowTitle(chosen),
+      hint: meta.hint,
+    });
+    revealRow(chosen, stateKey, TRIAGE_ORDER.includes(stateKey));
   }
+
+  function buildTriageQueue() {
+    const byState = { failed: [], waiting: [], unread: [] };
+    for (const row of sidebar.rows()) {
+      const st = sidebar.rowState(row);
+      if (st in byState) byState[st].push({ row, state: st, key: row.getAttribute("data-row-key") || "" });
+    }
+    return [...byState.failed, ...byState.waiting, ...byState.unread];
+  }
+
+  function triageStep(direction = 1) {
+    if (direction < 0 && triageHistory.length > 1) {
+      triageHistory.pop();
+      const prevKey = triageHistory[triageHistory.length - 1];
+      const prevRow = sidebar.rows().find((r) => r.getAttribute("data-row-key") === prevKey);
+      if (prevRow) {
+        const st = sidebar.rowState(prevRow);
+        const effState = st === "idle" ? "unread" : st;
+        showToast({
+          color: colors[effState] || colors.unread,
+          badge: "返回上一条",
+          title: cleanRowTitle(prevRow),
+          hint: SHORTCUT_LABELS[SHORTCUT] || "",
+        });
+        revealRow(prevRow, effState, true);
+        return { jumped: true, key: prevKey, state: effState };
+      }
+    }
+
+    const queue = buildTriageQueue();
+    if (!queue.length) {
+      const allRows = sidebar.rows();
+      const runningN = allRows.filter((r) => sidebar.rowState(r) === "running").length;
+      const bgN = allRows.filter((r) => sidebar.rowState(r) === "background").length;
+      const tail = [runningN ? `${runningN} 运行中` : "", bgN ? `${bgN} 后台` : ""].filter(Boolean).join(" · ");
+      showToast({
+        color: colors.unread,
+        badge: "✓ 待处理已清空",
+        title: tail || "当前没有报错、待输入或未读会话",
+        hint: "",
+      });
+      return { jumped: false, queueLength: 0 };
+    }
+
+    // Pick next item: advance past lastTriageKey or currently selected row when multiple items exist
+    let pickIdx = 0;
+    const currentSelectedIdx = queue.findIndex(({ row }) => {
+      const t = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
+      return t.hasAttribute("data-selected");
+    });
+    const lastIdx = lastTriageKey ? queue.findIndex((it) => it.key === lastTriageKey) : -1;
+
+    if (queue.length > 1) {
+      const anchor = currentSelectedIdx >= 0 ? currentSelectedIdx : lastIdx;
+      if (anchor >= 0) pickIdx = (anchor + 1) % queue.length;
+    }
+
+    const chosen = queue[pickIdx];
+    lastTriageKey = chosen.key;
+    if (triageHistory[triageHistory.length - 1] !== chosen.key) {
+      triageHistory.push(chosen.key);
+      if (triageHistory.length > 20) triageHistory.shift();
+    }
+
+    const meta = STATE_META[chosen.state] || { label: chosen.state, hint: "" };
+    const kbdHint = SHORTCUT_LABELS[SHORTCUT] ? `${meta.hint} · ${SHORTCUT_LABELS[SHORTCUT]}` : meta.hint;
+    showToast({
+      color: colors[chosen.state],
+      badge: `${meta.label} · ${pickIdx + 1}/${queue.length}`,
+      title: cleanRowTitle(chosen.row),
+      hint: kbdHint,
+    });
+    revealRow(chosen.row, chosen.state, true);
+    return { jumped: true, key: chosen.key, state: chosen.state, index: pickIdx + 1, total: queue.length };
+  }
+
+  function matchShortcut(event) {
+    if (SHORTCUT === "none") return 0;
+    const code = event.code;
+    if (SHORTCUT === "cmd+shift+j") {
+      if (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey) {
+        if (code === "KeyJ") return 1;
+        if (code === "KeyK") return -1;
+      }
+    } else if (SHORTCUT === "alt+bracket") {
+      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (code === "BracketRight") return 1;
+        if (code === "BracketLeft") return -1;
+      }
+    } else if (SHORTCUT === "ctrl+period") {
+      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+        if (code === "Period") return 1;
+        if (code === "Comma") return -1;
+      }
+    } else if (SHORTCUT === "alt+shift+j") {
+      if (event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey) {
+        if (code === "KeyJ") return 1;
+        if (code === "KeyK") return -1;
+      }
+    }
+    return 0;
+  }
+
+  function onKeyDown(event) {
+    if (event.isComposing || event.repeat) return;
+    const dir = matchShortcut(event);
+    if (!dir) return;
+    event.preventDefault();
+    event.stopPropagation();
+    triageStep(dir);
+  }
+  window.addEventListener("keydown", onKeyDown, true);
 
   function summaryMountHost() {
     const navScroll = document.querySelector(".dframe-nav-scroll");
@@ -613,10 +1060,25 @@ function activate(api) {
     }
     summaryEl.hidden = false;
 
-    const sig = activeItems.map((it) => `${it.key}:${counts[it.key]}`).join(",");
+    const inboxCount = (counts.failed || 0) + (counts.waiting || 0) + (counts.unread || 0);
+    const topPriority = counts.failed ? "failed" : (counts.waiting ? "waiting" : (counts.unread ? "unread" : null));
+    const sig = `${inboxCount}|${topPriority || ""}|` + activeItems.map((it) => `${it.key}:${counts[it.key]}`).join(",");
     if (summaryEl.dataset.sig === sig) return;
     summaryEl.dataset.sig = sig;
     summaryEl.innerHTML = "";
+
+    if (inboxCount > 0 && topPriority) {
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.setAttribute("data-ssg-next-btn", "");
+      nextBtn.style.setProperty("--next-color", colors[topPriority]);
+      const kbd = SHORTCUT_LABELS[SHORTCUT];
+      nextBtn.title = `按优先级（报错→待输入→未读）切到下一条${kbd ? ` (${kbd})` : ""}`;
+      nextBtn.textContent = kbd ? `⚡ 下一条 ${kbd}` : "⚡ 下一条";
+      nextBtn.addEventListener("click", () => triageStep(1));
+      summaryEl.appendChild(nextBtn);
+    }
+
     for (const item of activeItems) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -634,12 +1096,10 @@ function activate(api) {
   function apply() {
     const now = Date.now();
     const activeRows = new Set();
-    const seenKeys = new Set();
     const counts = { running: 0, background: 0, waiting: 0, unread: 0, failed: 0 };
 
     for (const row of sidebar.rows()) {
       const rowKey = row.getAttribute("data-row-key") || "";
-      if (rowKey) seenKeys.add(rowKey);
       const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
       activeRows.add(target);
       const state = sidebar.rowState(row);
@@ -677,6 +1137,7 @@ function activate(api) {
     for (const stale of document.querySelectorAll("[data-ssg-state]")) {
       if (!activeRows.has(stale)) {
         stale.removeAttribute("data-ssg-state");
+        stale.removeAttribute("data-ssg-has-meta");
         stale.querySelector(":scope > [data-ssg-orbit]")?.remove();
         stale.querySelector(":scope > [data-ssg-sparks]")?.remove();
         stale.querySelector(":scope > [data-ssg-meta]")?.remove();
@@ -687,7 +1148,21 @@ function activate(api) {
     flushSince();
   }
 
-  // Helpful read-only diagnostic helper in DevTools Console: __cdmStatusDebug()
+  // Diagnostic & verification helpers for DevTools Console / dev_loop.py
+  window.__cdmTriageNext = () => triageStep(1);
+  window.__cdmFocusCurrent = (state = "unread") => {
+    const target = findReadingTarget(state);
+    if (!target) return { ok: false, reason: "no-target" };
+    applyFocusHighlight(target, state);
+    return {
+      ok: true,
+      state,
+      block: target.block,
+      tag: target.el.tagName,
+      cds: target.el.getAttribute("data-cds"),
+      text: (target.el.innerText || "").trim().slice(0, 60),
+    };
+  };
   window.__cdmStatusDebug = () => sidebar.rows().map((row) => {
     const key = row.getAttribute("data-row-key");
     const rec = key ? stateSince.get(key) : null;
@@ -712,15 +1187,28 @@ function activate(api) {
 
   api.watch(apply);
   api.onCleanup(() => {
+    window.removeEventListener("keydown", onKeyDown, true);
     clearInterval(bgPoll);
+    clearTimeout(focusClearTimer);
+    clearTimeout(pendingLocateTimer);
+    clearTimeout(toastTimer);
+    clearTimeout(toastRemoveTimer);
     cancelAnimationFrame(orbitFrame);
     delete window.__cdmStatusDebug;
+    delete window.__cdmTriageNext;
+    delete window.__cdmFocusCurrent;
     summaryEl?.remove();
     summaryEl = null;
-    document.querySelectorAll("[data-ssg-summary], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
+    toastEl?.remove();
+    toastEl = null;
+    document.querySelectorAll("[data-ssg-summary], [data-ssg-toast], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
     document.querySelectorAll("[data-ssg-has-meta]").forEach((el) => el.removeAttribute("data-ssg-has-meta"));
     document.querySelectorAll("[data-ssg-flash]").forEach((el) => el.removeAttribute("data-ssg-flash"));
+    document.querySelectorAll("[data-ssg-focus-block]").forEach((el) => {
+      el.removeAttribute("data-ssg-focus-block");
+      el.style.removeProperty("--ssg-focus-color");
+    });
   });
   apply();
 }

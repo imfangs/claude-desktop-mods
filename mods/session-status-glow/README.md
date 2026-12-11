@@ -19,6 +19,10 @@ Color-codes each individual session row in Claude's Code sidebar by live status 
   - **Unread (finished)** — green highlight
   - **Failed / Error** — red highlight
   - **Idle** — untouched
+- **Priority inbox triage shortcut + reading-anchor float highlight**
+  - Press `⌘⇧J` (forward) / `⌘⇧K` (back), or click `⚡ 下一条` in the sticky summary bar, to cycle through sessions needing attention in **`Failed → Waiting → Unread`** order.
+  - Automatically locates where to start reading: error card (`failed`), interactive `AskUserQuestion` / approval / next-step card (`waiting`), or the start of the final substantial assistant reply (`unread`).
+  - Gently lifts the target block (`translateY(-5px)`) with a status-tinted background wash and shimmer sweep, accompanied by a compact top HUD toast.
 - **Sticky top status summary bar + one-click jump**
   - Appears at the top of the sidebar only when active sessions exist (`等你` / `出错` / `运行` / `后台` / `未读`).
   - Clicking a pill cycles through every session in that state, auto-expands collapsed groups or Color Tabs' "Show more", smoothly scrolls, flashes a highlight ring, and jumps directly to the session.
