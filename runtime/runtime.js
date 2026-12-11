@@ -43,11 +43,14 @@ function claudeDesktopMods(mods, builtAt) {
 
   const dotClassState = (el) => {
     const cls = typeof el.className === "string" ? el.className : (el.getAttribute("class") || "");
-    if (!cls) return null;
-    if (/df-tab-dot-(?:error|failed)|danger|text-red|bg-red/i.test(cls)) return "failed";
-    if (/df-tab-dot-(?:waiting|attention|needs|input)|warning|amber|orange|yellow/i.test(cls)) return "waiting";
+    const inlineStyle = el.getAttribute("style") || "";
+    if (/df-tab-dot-(?:error|failed)|danger|text-git-removed|text-red|bg-red/i.test(cls)
+        || /cds-fill-danger|cds-text-git-removed/i.test(inlineStyle)) return "failed";
+    if (/df-tab-dot-(?:waiting|attention|needs|input)|text-warning|warning|amber|orange|yellow/i.test(cls)
+        || /cds-fill-warning/i.test(inlineStyle)) return "waiting";
     if (/df-tab-dot-running|animate-(?:pulse|spin)/i.test(cls)) return "running";
-    if (/df-tab-dot-unread|accent|blue|info/i.test(cls)) return "unread";
+    if (/df-tab-dot-unread|accent|blue|info/i.test(cls)
+        || /cds-fill-accent/i.test(inlineStyle)) return "unread";
     return null;
   };
 
@@ -93,7 +96,7 @@ function claudeDesktopMods(mods, builtAt) {
       if (row.querySelector('[data-attention="unread"], .df-tab-dot-unread')) return "unread";
 
       // 2. Accessible status labels on dots/indicators (English & Chinese)
-      const indicators = row.querySelectorAll('[role="status"][aria-label], [role="img"][aria-label], .status-dot, [data-cds="Pulse"], [data-row-decoration] [aria-label], [class*="df-tab-dot"]');
+      const indicators = row.querySelectorAll('[role="status"][aria-label], [role="img"][aria-label], .status-dot, [data-cds="Pulse"], [data-row-decoration] [aria-label], [class*="df-tab-dot"], [style*="cds-fill-"], .text-warning, .text-git-removed');
       for (const el of indicators) {
         const label = el.getAttribute("aria-label") || el.getAttribute("title") || "";
         if (label) {

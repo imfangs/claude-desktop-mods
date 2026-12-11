@@ -12,11 +12,33 @@ let claudeBundleID = "com.anthropic.claudefordesktop"
 let repoPath = Bundle.main.object(forInfoDictionaryKey: "CDMRepo") as? String ?? ""
 /// From app/VERSION, which build.py copies into Info.plist.
 let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+let claudeProfileName: String = {
+    let fm = FileManager.default
+    let home = fm.homeDirectoryForCurrentUser
+    var bestName = "Claude"
+    var bestDate = Date.distantPast
+    for name in ["Claude-3p", "Claude"] {
+        let logURL = home.appendingPathComponent("Library/Logs/\(name)/main.log")
+        let prefURL = home.appendingPathComponent("Library/Application Support/\(name)/Preferences")
+        let logDate = (try? fm.attributesOfItem(atPath: logURL.path)[.modificationDate] as? Date) ?? .distantPast
+        let prefDate = (try? fm.attributesOfItem(atPath: prefURL.path)[.modificationDate] as? Date) ?? .distantPast
+        let latest = max(logDate, prefDate)
+        if latest > bestDate {
+            bestDate = latest
+            bestName = name
+        }
+    }
+    return bestName
+}()
 let claudeData = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/Claude")
-/// Claude notes there each time it loads claude.ai: at launch, and when it reloads the page,
+    .appendingPathComponent("Library/Application Support/\(claudeProfileName)")
+/// Claude notes there each time it loads its UI page: at launch, and when it reloads the page,
 /// say for a new version of claude.ai, which takes the mods with it.
-let claudeLog = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Claude/main.log")
+let claudeLog = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Logs/\(claudeProfileName)/main.log")
+func isClaudePage(_ url: URL) -> Bool {
+    url.host == "claude.ai" || (url.scheme == "app" && url.host == "localhost")
+}
 // Claude's page needs a moment after its window shows before DevTools can reach it.
 let pageLoadDelay: Duration = .seconds(3)
 let contributingGuide = URL(string: "https://github.com/thomasdqr/claude-desktop-mods/blob/main/CONTRIBUTING.md")!
@@ -786,12 +808,13 @@ final class Model: ObservableObject {
         try? file.seek(toOffset: claudeLogRead)
         let added = file.readDataToEndOfFile()
         claudeLogRead = size
-        return String(decoding: added, as: UTF8.self).contains("Loaded https://claude.ai")
+        let text = String(decoding: added, as: UTF8.self)
+        return text.contains("Loaded https://claude.ai") || text.contains("Loaded app://localhost")
     }
 
     private func claudePage(of pid: pid_t) -> AXUIElement? {
         for window in Automation.windows(of: pid) {
-            if let page = Automation.webPage(in: window, where: { $0.host == "claude.ai" }) { return page }
+            if let page = Automation.webPage(in: window, where: { isClaudePage($0) }) { return page }
         }
         return nil
     }
@@ -843,8 +866,8 @@ final class Model: ObservableObject {
         for window in Automation.windows(of: pid) where Automation.isDevTools(window) { Automation.close(window) }
         let known = Automation.windows(of: pid)
         // ⌥⌘I opens DevTools for the page that has the cursor. Claude's window holds two: its
-        // own frame, where the cursor is in a Code session, and claude.ai, where mods run.
-        if let page = known.lazy.compactMap({ Automation.webPage(in: $0) { $0.host == "claude.ai" } }).first {
+        // own frame, where the cursor is in a Code session, and claude.ai (or app://localhost), where mods run.
+        if let page = known.lazy.compactMap({ Automation.webPage(in: $0) { isClaudePage($0) } }).first {
             AXUIElementSetAttributeValue(page, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         }
         Automation.press(Key.i, [.maskCommand, .maskAlternate], to: pid)
