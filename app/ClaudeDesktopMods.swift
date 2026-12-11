@@ -1620,6 +1620,9 @@ private struct SessionStatusGlowPreview: View {
         let rowStyle = setting("rowStyle", fallback: "tint-bar")
         let palette = paletteColors(setting("palette", fallback: "traffic"))
         let level = intensityLevels(setting("intensity", fallback: "medium"))
+        let showSummaryBar = boolSetting("showSummaryBar", fallback: true)
+        let showElapsed = boolSetting("showElapsed", fallback: true)
+        let staleMinutes = Int(setting("staleMinutes", fallback: "15")) ?? 15
         let waitingPulse = boolSetting("waitingPulse", fallback: true)
         let tintTitle = boolSetting("tintTitle", fallback: true)
 
@@ -1630,7 +1633,24 @@ private struct SessionStatusGlowPreview: View {
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
-            VStack(alignment: .leading, spacing: 4) {
+            let pillWave = 0.5 - 0.5 * cos(t * 2.0 * .pi / 1.8)
+            VStack(alignment: .leading, spacing: 5) {
+                if showSummaryBar {
+                    HStack(spacing: 5) {
+                        summaryPill(count: 1, label: "等你", color: palette.waiting, baseText: baseText, pulse: nil)
+                        summaryPill(count: 1, label: "出错", color: palette.failed, baseText: baseText, pulse: nil)
+                        summaryPill(count: 1, label: "运行", color: palette.running, baseText: baseText, pulse: pillWave)
+                        summaryPill(count: 1, label: "后台", color: palette.background, baseText: baseText, pulse: pillWave)
+                        summaryPill(count: 1, label: "未读", color: palette.unread, baseText: baseText, pulse: nil)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 5)
+                    .background((isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.035)),
+                                in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(surfaceBorder))
+                }
+
                 HStack(spacing: 6) {
                     Image(systemName: "folder")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -1644,11 +1664,13 @@ private struct SessionStatusGlowPreview: View {
                         .foregroundStyle(mutedText.opacity(0.8))
                 }
                 .padding(.horizontal, 6)
-                .padding(.bottom, 2)
+                .padding(.top, showSummaryBar ? 2 : 0)
 
                 previewRow(
                     title: "重构侧边栏状态动效",
                     tag: "运行中",
+                    elapsed: showElapsed ? "2m" : nil,
+                    stale: staleMinutes > 0 && 2 >= staleMinutes,
                     state: "running",
                     color: palette.running,
                     dotColor: palette.running,
@@ -1664,6 +1686,8 @@ private struct SessionStatusGlowPreview: View {
                 previewRow(
                     title: "低峰期跑批（后台命令）",
                     tag: "后台",
+                    elapsed: showElapsed ? (staleMinutes > 0 && 18 >= staleMinutes ? "18m!" : "18m") : nil,
+                    stale: staleMinutes > 0 && 18 >= staleMinutes,
                     state: "background",
                     color: palette.background,
                     dotColor: palette.background,
@@ -1679,6 +1703,8 @@ private struct SessionStatusGlowPreview: View {
                 previewRow(
                     title: "等待确认权限与变更",
                     tag: "等你",
+                    elapsed: showElapsed ? "4m" : nil,
+                    stale: false,
                     state: "waiting",
                     color: palette.waiting,
                     dotColor: palette.waiting,
@@ -1694,6 +1720,8 @@ private struct SessionStatusGlowPreview: View {
                 previewRow(
                     title: "已完成 · 未读回复",
                     tag: "未读",
+                    elapsed: nil,
+                    stale: false,
                     state: "unread",
                     color: palette.unread,
                     dotColor: palette.unread,
@@ -1709,6 +1737,8 @@ private struct SessionStatusGlowPreview: View {
                 previewRow(
                     title: "构建脚本执行失败",
                     tag: "出错",
+                    elapsed: nil,
+                    stale: false,
                     state: "failed",
                     color: palette.failed,
                     dotColor: palette.failed,
@@ -1724,6 +1754,8 @@ private struct SessionStatusGlowPreview: View {
                 previewRow(
                     title: "普通空闲会话（参照）",
                     tag: "空闲",
+                    elapsed: nil,
+                    stale: false,
                     state: "idle",
                     color: nil,
                     dotColor: mutedText.opacity(0.35),
@@ -1743,10 +1775,28 @@ private struct SessionStatusGlowPreview: View {
         }
     }
 
+    private func summaryPill(count: Int, label: String, color: Color, baseText: Color, pulse: Double?) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 5.5, height: 5.5)
+                .opacity(pulse.map { 0.45 + 0.55 * $0 } ?? 1.0)
+            Text("\(count) \(label)")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(baseText.blended(with: color, fraction: 0.72))
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
+        .background(color.opacity(0.14), in: Capsule())
+        .overlay(Capsule().strokeBorder(color.opacity(0.28), lineWidth: 0.8))
+    }
+
     @ViewBuilder
     private func previewRow(
         title: String,
         tag: String,
+        elapsed: String?,
+        stale: Bool,
         state: String,
         color: Color?,
         dotColor: Color,
@@ -1876,6 +1926,17 @@ private struct SessionStatusGlowPreview: View {
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if let elapsed {
+                    let timerColor = stale ? Color(hex: "#F59E0B") : (color ?? mutedText)
+                    Text(elapsed)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(timerColor)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1.5)
+                        .background(timerColor.opacity(stale ? 0.22 : 0.14), in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(timerColor.opacity(stale ? 0.55 : 0.25), lineWidth: 0.7))
+                        .opacity(stale ? (0.55 + 0.45 * wave) : 1.0)
+                }
                 Text(tag)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(color ?? mutedText)

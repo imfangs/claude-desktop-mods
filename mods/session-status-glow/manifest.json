@@ -1,8 +1,8 @@
 {
   "id": "session-status-glow",
   "name": "Session Status Glow",
-  "version": "1.1.0",
-  "description": "Color-codes each sidebar session by status (including background commands) with moving-light, pulse, shimmer or breathing animations.",
+  "version": "1.2.0",
+  "description": "Color-codes sidebar sessions by status (including background commands), adds a sticky status summary bar with one-click jump, running/background timers, and animations.",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },
   "main": "main.js",
@@ -76,6 +76,35 @@
         { "value": "vivid", "label": "Vivid (鲜明)" }
       ],
       "default": "medium"
+    },
+    {
+      "key": "showSummaryBar",
+      "type": "toggle",
+      "label": "Top status summary bar",
+      "description": "Shows clickable status count pills at the top of the sidebar to jump directly to waiting, failed, running, background or unread sessions.",
+      "default": true
+    },
+    {
+      "key": "showElapsed",
+      "type": "toggle",
+      "label": "Show elapsed timer",
+      "description": "Shows a subtle duration badge (e.g. 3m, 18m) on running, background and waiting sessions.",
+      "default": true
+    },
+    {
+      "key": "staleMinutes",
+      "type": "choice",
+      "label": "Long-running alert threshold",
+      "description": "Highlights running or background timers once they exceed this duration.",
+      "options": [
+        { "value": "0", "label": "Off (不提醒)" },
+        { "value": "5", "label": "5 min" },
+        { "value": "10", "label": "10 min" },
+        { "value": "15", "label": "15 min (默认)" },
+        { "value": "30", "label": "30 min" },
+        { "value": "60", "label": "60 min" }
+      ],
+      "default": "15"
     },
     {
       "key": "waitingPulse",

@@ -1,6 +1,7 @@
 // Session Status Glow: color-codes individual sidebar session rows by live state
-// (running, background command, waiting/needs-input, unread, failed) and adds moving-light,
-// shimmer, pulse, breathing, loading-bar or sparks animations.
+// (running, background command, waiting/needs-input, unread, failed), adds a sticky
+// top status summary bar with one-click jump, subtle elapsed duration badges with
+// stale alerts, and moving-light / shimmer / pulse / breathing / bar / sparks animations.
 function activate(api) {
   const { sidebar } = api;
   const ANIMATION = api.settings.runningAnimation;
@@ -8,6 +9,9 @@ function activate(api) {
   const ROW_STYLE = api.settings.rowStyle;
   const PALETTE_KEY = api.settings.palette;
   const INTENSITY_KEY = api.settings.intensity;
+  const SHOW_SUMMARY = api.settings.showSummaryBar !== false;
+  const SHOW_ELAPSED = api.settings.showElapsed !== false;
+  const STALE_MINUTES = Number(api.settings.staleMinutes ?? 15);
   const WAITING_PULSE = api.settings.waitingPulse;
   const TINT_TITLE = api.settings.tintTitle;
 
@@ -48,12 +52,40 @@ function activate(api) {
     vivid: { bg: 20, bgSelected: 30, bgBreathe: 38, border: 55, glow: 48, shimmer: 42, text: 44 },
   };
 
+  const SUMMARY_ORDER = [
+    { key: "waiting", label: "等你" },
+    { key: "failed", label: "出错" },
+    { key: "running", label: "运行" },
+    { key: "background", label: "后台" },
+    { key: "unread", label: "未读" },
+  ];
+
+  const TIMED_STATES = new Set(["running", "background", "waiting"]);
+
   const colors = PALETTES[PALETTE_KEY] ?? PALETTES.traffic;
   const level = INTENSITIES[INTENSITY_KEY] ?? INTENSITIES.medium;
 
   const ORBIT_DASH = 56;
   const ORBIT_SPEED = 165; // px per second
   const SPARK_COUNT = 10;
+
+  // Persist state entry timestamps across hot reloads: { [rowKey]: { state, since } }
+  const stateSince = new Map();
+  const savedSince = api.storage.get("stateSince");
+  if (savedSince && typeof savedSince === "object") {
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    for (const [k, v] of Object.entries(savedSince)) {
+      if (v && typeof v.state === "string" && typeof v.since === "number" && v.since > cutoff) {
+        stateSince.set(k, { state: v.state, since: v.since });
+      }
+    }
+  }
+  let sinceDirty = false;
+  function flushSince() {
+    if (!sinceDirty) return;
+    sinceDirty = false;
+    api.storage.set("stateSince", Object.fromEntries(stateSince));
+  }
 
   const ROW_STYLE_CSS = {
     "tint-bar": `
@@ -223,6 +255,14 @@ function activate(api) {
       0%, 100% { opacity: 0.45; transform: scale(0.85); }
       50% { opacity: 1; transform: scale(1.15); }
     }
+    @keyframes ssg-stale-blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.55; }
+    }
+    @keyframes ssg-jump-flash {
+      0% { box-shadow: 0 0 0 2px var(--ssg-color, #38BDF8), 0 0 16px color-mix(in srgb, var(--ssg-color, #38BDF8) 70%, transparent); }
+      100% { box-shadow: 0 0 0 0 transparent; }
+    }
 
     [data-ssg-state] {
       position: relative;
@@ -235,16 +275,84 @@ function activate(api) {
     [data-ssg-state="unread"]     { --ssg-color: ${colors.unread}; }
     [data-ssg-state="failed"]     { --ssg-color: ${colors.failed}; }
 
-    /* Small breathing indicator dot on the right for background-command sessions (Claude draws none). */
+    [data-ssg-flash] {
+      animation: ssg-jump-flash 1.1s ease-out !important;
+    }
+
+    /* Right-side compact meta container (elapsed timer + background breathing dot). */
+    [data-ssg-meta] {
+      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+      display: inline-flex; align-items: center; gap: 5px;
+      pointer-events: none; z-index: 3;
+      transition: opacity 140ms ease;
+    }
+    /* Hide meta on row hover so native more-options/archive controls stay unobstructed. */
+    [data-ssg-state]:hover > [data-ssg-meta],
+    [data-ssg-state]:focus-within > [data-ssg-meta] {
+      opacity: 0;
+    }
     [data-ssg-bg-dot] {
-      position: absolute; right: 10px; top: 50%; margin-top: -3px;
       width: 6px; height: 6px; border-radius: 50%;
       background: var(--ssg-color);
       box-shadow: 0 0 6px color-mix(in srgb, var(--ssg-color) 70%, transparent);
-      pointer-events: none; z-index: 2;
+      flex-shrink: 0;
     }
     @media (prefers-reduced-motion: no-preference) {
       [data-ssg-bg-dot] { animation: ssg-bg-dot 2.2s ease-in-out infinite; }
+    }
+    [data-ssg-timer] {
+      font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 5px; border-radius: 5px;
+      color: color-mix(in oklab, var(--ssg-color) 80%, currentColor);
+      background: color-mix(in srgb, var(--ssg-color) 16%, transparent);
+      border: 1px solid color-mix(in srgb, var(--ssg-color) 24%, transparent);
+      letter-spacing: -0.01em;
+    }
+    [data-ssg-timer][data-ssg-stale="1"] {
+      color: #F59E0B;
+      background: color-mix(in srgb, #F59E0B 20%, transparent);
+      border-color: color-mix(in srgb, #F59E0B 50%, transparent);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ssg-timer][data-ssg-stale="1"] { animation: ssg-stale-blink 2.0s ease-in-out infinite; }
+    }
+
+    /* Sticky top summary pill bar */
+    [data-ssg-summary] {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+      padding: 6px 8px; margin: 0 0 6px;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--cds-surface-1, #1e1e1c) 84%, transparent);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      border: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+    }
+    [data-ssg-summary][hidden] { display: none !important; }
+    [data-ssg-pill] {
+      all: unset; box-sizing: border-box;
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 7px; border-radius: 999px; cursor: pointer;
+      font: 500 11px/1.2 system-ui, -apple-system, sans-serif;
+      font-variant-numeric: tabular-nums;
+      color: color-mix(in oklab, var(--pill-color) 75%, currentColor);
+      background: color-mix(in srgb, var(--pill-color) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--pill-color) 28%, transparent);
+      transition: background-color 120ms ease, transform 100ms ease, border-color 120ms ease;
+    }
+    [data-ssg-pill]:hover {
+      background: color-mix(in srgb, var(--pill-color) 24%, transparent);
+      border-color: color-mix(in srgb, var(--pill-color) 52%, transparent);
+    }
+    [data-ssg-pill]:active { transform: scale(0.96); }
+    [data-ssg-pill] i {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--pill-color); flex-shrink: 0;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ssg-pill="running"] i, [data-ssg-pill="background"] i {
+        animation: ssg-bg-dot 1.8s ease-in-out infinite;
+      }
     }
 
     [data-ssg-sparks] {
@@ -351,28 +459,190 @@ function activate(api) {
     row.appendChild(sparks);
   }
 
-  function updateBgDot(row, active) {
-    let dot = row.querySelector(":scope > [data-ssg-bg-dot]");
-    if (!active) {
-      dot?.remove();
+  function formatDuration(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    if (sec < 10) return "";
+    if (sec < 60) return `${sec}s`;
+    const min = Math.floor(sec / 60);
+    if (min < 60) return `${min}m`;
+    const hr = Math.floor(min / 60);
+    const rem = min % 60;
+    return rem > 0 ? `${hr}h${rem}m` : `${hr}h`;
+  }
+
+  function updateMeta(row, state, rowKey, now) {
+    const wantDot = state === "background";
+    let timerText = "";
+    let isStale = false;
+    if (SHOW_ELAPSED && TIMED_STATES.has(state) && rowKey) {
+      const rec = stateSince.get(rowKey);
+      if (rec && rec.state === state) {
+        const elapsedMs = now - rec.since;
+        timerText = formatDuration(elapsedMs);
+        if (STALE_MINUTES > 0 && (state === "running" || state === "background") && elapsedMs >= STALE_MINUTES * 60_000) {
+          isStale = true;
+          if (timerText) timerText += "!";
+        }
+      }
+    }
+
+    let meta = row.querySelector(":scope > [data-ssg-meta]");
+    if (!wantDot && !timerText) {
+      meta?.remove();
       return;
     }
-    if (!dot) {
+    if (!meta) {
+      meta = document.createElement("span");
+      meta.setAttribute("data-ssg-meta", "");
+      meta.setAttribute("aria-hidden", "true");
+      row.appendChild(meta);
+    }
+
+    let dot = meta.querySelector(":scope > [data-ssg-bg-dot]");
+    if (wantDot && !dot) {
       dot = document.createElement("span");
       dot.setAttribute("data-ssg-bg-dot", "");
-      dot.setAttribute("aria-hidden", "true");
       dot.title = "Background command running";
-      row.appendChild(dot);
+      meta.prepend(dot);
+    } else if (!wantDot && dot) {
+      dot.remove();
+    }
+
+    let timer = meta.querySelector(":scope > [data-ssg-timer]");
+    if (timerText) {
+      if (!timer) {
+        timer = document.createElement("span");
+        timer.setAttribute("data-ssg-timer", "");
+        meta.appendChild(timer);
+      }
+      if (timer.textContent !== timerText) timer.textContent = timerText;
+      const staleVal = isStale ? "1" : "0";
+      if (timer.getAttribute("data-ssg-stale") !== staleVal) timer.setAttribute("data-ssg-stale", staleVal);
+    } else if (timer) {
+      timer.remove();
+    }
+  }
+
+  // Track cycle index per status for one-click jump in the top summary bar.
+  const jumpCursor = new Map();
+  let summaryEl = null;
+
+  function revealRow(row) {
+    // Expand collapsed native section if needed
+    const section = row.closest("[data-group-section]");
+    if (section) {
+      const toggle = section.querySelector("[data-group-toggle]");
+      if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+      // Also expand Color Tabs "Show more" if row is hidden behind it
+      if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
+        const more = section.querySelector("[data-ct-more]");
+        if (more && getComputedStyle(row).display === "none") more.click();
+      }
+    }
+    const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
+    requestAnimationFrame(() => {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.removeAttribute("data-ssg-flash");
+      void target.offsetWidth;
+      target.setAttribute("data-ssg-flash", "");
+      setTimeout(() => target.removeAttribute("data-ssg-flash"), 1200);
+      const mainBtn = row.querySelector("[data-row-main-button]");
+      if (mainBtn && !target.hasAttribute("data-selected")) mainBtn.click();
+    });
+  }
+
+  function jumpToState(stateKey) {
+    const matches = sidebar.rows().filter((row) => sidebar.rowState(row) === stateKey);
+    if (!matches.length) return;
+    let idx = (jumpCursor.get(stateKey) ?? -1) + 1;
+    if (idx >= matches.length) idx = 0;
+    // Skip currently selected row when there are multiple matches
+    if (matches.length > 1) {
+      const candidate = matches[idx];
+      const target = candidate.matches("[data-row]") ? candidate : (candidate.querySelector(":scope > [data-row]") ?? candidate);
+      if (target.hasAttribute("data-selected")) idx = (idx + 1) % matches.length;
+    }
+    jumpCursor.set(stateKey, idx);
+    revealRow(matches[idx]);
+  }
+
+  function summaryMountHost() {
+    const navScroll = document.querySelector(".dframe-nav-scroll");
+    if (navScroll) return navScroll;
+    const firstSection = sidebar.sections()[0];
+    return firstSection?.parentElement?.parentElement ?? firstSection?.parentElement ?? null;
+  }
+
+  function updateSummaryBar(counts) {
+    if (!SHOW_SUMMARY) {
+      summaryEl?.remove();
+      summaryEl = null;
+      return;
+    }
+    const host = summaryMountHost();
+    if (!host) return;
+    if (!summaryEl || !summaryEl.isConnected) {
+      summaryEl = document.createElement("div");
+      summaryEl.setAttribute("data-ssg-summary", "");
+      summaryEl.setAttribute("role", "toolbar");
+      summaryEl.setAttribute("aria-label", "Session status summary");
+      host.prepend(summaryEl);
+    } else if (summaryEl.parentElement !== host) {
+      host.prepend(summaryEl);
+    }
+
+    const activeItems = SUMMARY_ORDER.filter((item) => (counts[item.key] || 0) > 0);
+    if (!activeItems.length) {
+      summaryEl.hidden = true;
+      return;
+    }
+    summaryEl.hidden = false;
+
+    const sig = activeItems.map((it) => `${it.key}:${counts[it.key]}`).join(",");
+    if (summaryEl.dataset.sig === sig) return;
+    summaryEl.dataset.sig = sig;
+    summaryEl.innerHTML = "";
+    for (const item of activeItems) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("data-ssg-pill", item.key);
+      btn.style.setProperty("--pill-color", colors[item.key]);
+      btn.title = `点击跳转到下一条「${item.label}」会话`;
+      const dot = document.createElement("i");
+      btn.appendChild(dot);
+      btn.append(`${counts[item.key]} ${item.label}`);
+      btn.addEventListener("click", () => jumpToState(item.key));
+      summaryEl.appendChild(btn);
     }
   }
 
   function apply() {
+    const now = Date.now();
     const activeRows = new Set();
+    const seenKeys = new Set();
+    const counts = { running: 0, background: 0, waiting: 0, unread: 0, failed: 0 };
+
     for (const row of sidebar.rows()) {
       const rowKey = row.getAttribute("data-row-key") || "";
+      if (rowKey) seenKeys.add(rowKey);
       const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
       activeRows.add(target);
       const state = sidebar.rowState(row);
+
+      if (state in counts) counts[state] += 1;
+
+      if (rowKey) {
+        if (TIMED_STATES.has(state)) {
+          const prev = stateSince.get(rowKey);
+          if (!prev || prev.state !== state) {
+            stateSince.set(rowKey, { state, since: now });
+            sinceDirty = true;
+          }
+        } else if (stateSince.delete(rowKey)) {
+          sinceDirty = true;
+        }
+      }
+
       if (state === "idle") {
         if (target.hasAttribute("data-ssg-state")) target.removeAttribute("data-ssg-state");
       } else if (target.getAttribute("data-ssg-state") !== state) {
@@ -386,7 +656,7 @@ function activate(api) {
       const wantSparks = state === "running" && ANIMATION === "sparks";
       updateSparks(target, wantSparks);
 
-      updateBgDot(target, state === "background");
+      updateMeta(target, state, rowKey, now);
     }
 
     for (const stale of document.querySelectorAll("[data-ssg-state]")) {
@@ -394,27 +664,35 @@ function activate(api) {
         stale.removeAttribute("data-ssg-state");
         stale.querySelector(":scope > [data-ssg-orbit]")?.remove();
         stale.querySelector(":scope > [data-ssg-sparks]")?.remove();
-        stale.querySelector(":scope > [data-ssg-bg-dot]")?.remove();
+        stale.querySelector(":scope > [data-ssg-meta]")?.remove();
       }
     }
+
+    updateSummaryBar(counts);
+    flushSince();
   }
 
   // Helpful read-only diagnostic helper in DevTools Console: __cdmStatusDebug()
-  window.__cdmStatusDebug = () => sidebar.rows().map((row) => ({
-    key: row.getAttribute("data-row-key"),
-    title: row.querySelector("[data-row-main-button]")?.textContent?.trim()?.slice(0, 40) || "",
-    state: sidebar.rowState(row),
-    bg: sidebar.rowBackground(row),
-    dots: [...row.querySelectorAll('[role="status"], [role="img"], .status-dot, [data-cds="Pulse"], [class*="df-tab-dot"], [data-attention]')].map((el) => ({
-      tag: el.tagName,
-      cls: typeof el.className === "string" ? el.className : "",
-      attention: el.getAttribute("data-attention"),
-      ariaLabel: el.getAttribute("aria-label"),
-      bg: getComputedStyle(el).backgroundColor,
-    })),
-  }));
+  window.__cdmStatusDebug = () => sidebar.rows().map((row) => {
+    const key = row.getAttribute("data-row-key");
+    const rec = key ? stateSince.get(key) : null;
+    return {
+      key,
+      title: row.querySelector("[data-row-main-button]")?.textContent?.trim()?.slice(0, 40) || "",
+      state: sidebar.rowState(row),
+      sinceMs: rec ? Date.now() - rec.since : null,
+      bg: sidebar.rowBackground(row),
+      dots: [...row.querySelectorAll('[role="status"], [role="img"], .status-dot, [data-cds="Pulse"], [class*="df-tab-dot"], [data-attention]')].map((el) => ({
+        tag: el.tagName,
+        cls: typeof el.className === "string" ? el.className : "",
+        attention: el.getAttribute("data-attention"),
+        ariaLabel: el.getAttribute("aria-label"),
+        bg: getComputedStyle(el).backgroundColor,
+      })),
+    };
+  });
 
-  // Background activity flips in React state without mutating sidebar DOM, so poll lightly.
+  // Poll every 2s to catch React-only background state flips and tick elapsed duration badges.
   const bgPoll = setInterval(apply, 2000);
 
   api.watch(apply);
@@ -422,8 +700,11 @@ function activate(api) {
     clearInterval(bgPoll);
     cancelAnimationFrame(orbitFrame);
     delete window.__cdmStatusDebug;
-    document.querySelectorAll("[data-ssg-orbit], [data-ssg-sparks], [data-ssg-bg-dot]").forEach((el) => el.remove());
+    summaryEl?.remove();
+    summaryEl = null;
+    document.querySelectorAll("[data-ssg-summary], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
+    document.querySelectorAll("[data-ssg-flash]").forEach((el) => el.removeAttribute("data-ssg-flash"));
   });
   apply();
 }

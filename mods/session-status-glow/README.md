@@ -1,15 +1,25 @@
 # Session Status Glow
 
-Color-codes each individual session row in Claude's Code sidebar by live status — including idle sessions that still have a background command or loop running — with moving-light, shimmer, pulse, breathing, loading-bar or sparks animations.
+Color-codes each individual session row in Claude's Code sidebar by live status — including idle sessions that still have a background command or loop running — with a sticky top status summary bar, one-click jump, elapsed duration timers, and moving-light / shimmer / pulse / breathing / loading-bar / sparks animations.
 
-## Statuses
+## Features
 
-- **Running** — actively working turn (`orbit` moving light by default)
-- **Background** — idle turn with a background command / task / loop still running (reads `hasBackgroundActivity` / `hasBackgroundWork` / `wakesSoon` from Claude's React session state; purple with gentle breathing + breathing dot by default)
-- **Waiting (needs input / approval)** — amber highlight with optional gentle pulse
-- **Unread (finished)** — green highlight
-- **Failed / Error** — red highlight
-- **Idle** — untouched
+- **6 live states**
+  - **Running** — actively working turn (`orbit` moving light by default)
+  - **Background** — idle turn with a background command / task / loop still running (reads `hasBackgroundActivity` / `hasBackgroundWork` / `wakesSoon` from Claude's React session state; purple with gentle breathing + breathing dot by default)
+  - **Waiting (needs input / approval)** — amber highlight with optional gentle pulse
+  - **Unread (finished)** — green highlight
+  - **Failed / Error** — red highlight
+  - **Idle** — untouched
+- **Sticky top status summary bar + one-click jump**
+  - Appears at the top of the sidebar only when active sessions exist (`等你` / `出错` / `运行` / `后台` / `未读`).
+  - Clicking a pill cycles through every session in that state, auto-expands collapsed groups or Color Tabs' "Show more", smoothly scrolls, flashes a highlight ring, and jumps directly to the session.
+- **Elapsed duration badge + stale alert**
+  - Persists state entry timestamps in `localStorage` across hot reloads and displays a compact monospace duration (`45s`, `3m`, `18m`) on running, background and waiting rows.
+  - Auto-hides on row hover so native more-options buttons stay clear.
+  - Highlights long-running `running` / `background` timers (e.g. `18m!`) once they exceed your configured threshold.
+- **Live preview in the Mac app**
+  - Preview all 6 states, summary pills, timers, animations, palettes, intensities and light/dark sidebar backgrounds directly inside **Claude Desktop Mods** before applying.
 
 ## Settings
 
@@ -20,9 +30,12 @@ Color-codes each individual session row in Claude's Code sidebar by live status 
 | Row highlight style | `tint-bar`, `tint`, `bar`, `outline` | `tint-bar` |
 | Status color palette | `traffic`, `claude`, `neon`, `soft` | `traffic` |
 | Color intensity | `subtle`, `medium`, `vivid` | `medium` |
+| Top status summary bar | Sticky status count pills with one-click jump | On |
+| Show elapsed timer | Compact duration badge on running, background and waiting sessions | On |
+| Long-running alert threshold | Stale timer highlight threshold (`0`, `5`, `10`, `15`, `30`, `60` min) | `15` min |
 | Pulse sessions waiting for you | Gentle pulsing border on waiting sessions | On |
 | Tint session title text | Blends session title text toward its status color | On |
 
 ## Troubleshooting DOM / Fiber state
 
-Open DevTools (**⌥⌘I**) and run `__cdmStatusDebug()` in the Console to inspect each sidebar row's detected `state`, React `bg` flags (`hasBackgroundActivity`, `hasBackgroundWork`, `wakesSoon`), and raw status dot attributes.
+Open DevTools (**⌥⌘I**) and run `__cdmStatusDebug()` in the Console to inspect each sidebar row's detected `state`, elapsed time (`sinceMs`), React `bg` flags (`hasBackgroundActivity`, `hasBackgroundWork`, `wakesSoon`), and raw status dot attributes.

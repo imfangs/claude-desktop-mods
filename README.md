@@ -1,7 +1,12 @@
 # Claude Desktop Mods
 
-Mods to customize and extend the Claude desktop app, with a small Mac app to install, set up
-and update them. CDM for short.
+Mods to customize and extend the Claude desktop app, with a small Mac app to install, set up,
+preview and hot-reload them. CDM for short.
+
+> **Fork note:** Forked from [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods)
+> with per-session status coloring & animations (`Session Status Glow`), background-command detection,
+> sticky status summary bar with one-click jump, elapsed timers, live in-app preview, hot reload without
+> restarting Claude, and automatic `Claude-3p` (`app://localhost`) support.
 
 <p align="center">
   <img src="docs/app-installed.png" alt="The Claude Desktop Mods app: Color Tabs installed, with its settings open" width="560">
@@ -10,17 +15,28 @@ and update them. CDM for short.
 > **Unofficial.** Not made, supported, or endorsed by Anthropic. CDM runs through Claude's
 > own Developer Mode and DevTools; the Claude app itself is never modified.
 
+## What's new in this fork
+
+- **[Session Status Glow](mods/session-status-glow)** — Color-codes each individual sidebar session across **6 live states**: actively **Running**, **Background command** (reads `hasBackgroundActivity` / `hasBackgroundWork` / `wakesSoon` directly from React state so background shell tasks no longer blend into idle), **Waiting** (needs input/approval), **Unread**, **Failed**, and **Idle**.
+  - **Per-session animations** — Moving light (`orbit`), shimmer, pulsing border, breathing color, loading bar, sparks, or static tint; independent animation setting for background-command sessions plus a subtle breathing dot.
+  - **Sticky top status summary bar + one-click jump** — Compact pill bar at the top of the sidebar showing counts for waiting, failed, running, background and unread sessions; click any pill to auto-expand its group, scroll, flash and jump straight to the next matching session.
+  - **Elapsed duration badge + long-running alert** — Subtle duration chip (`45s`, `3m`, `18m!`) on running, background and waiting rows (auto-fades on hover so native row buttons stay unobstructed), with a configurable stale threshold (default 15 min).
+- **Live animated preview in the Mac app** — Expand **Session Status Glow** or **Color Tabs** settings to preview all 6 session states, summary pills, timers, animations, palettes and light/dark sidebar backgrounds in real time before clicking **Apply**.
+- **Hot reload without restarting Claude** — Click **Hot reload** in the banner, Settings or menu bar to rebuild and inject the latest mod code straight into the running Claude window without killing active sessions or background commands (preserves your clipboard, handles Chromium's first-time `allow pasting` prompt, caches large assets in `window.__cdmAssets` for fast ~57 KB reloads, and auto-persists into `Preferences` when Claude eventually quits).
+- **Automatic `Claude-3p` (`app://localhost`) support** — Automatically detects whether your active profile is standard `Claude` (`https://claude.ai`) or custom-3p `Claude-3p` (`app://localhost`), without manual path changes.
+
 ## Mods
 
 | Mod | What it does | |
 |---|---|---|
+| [Session Status Glow](mods/session-status-glow) | Color-codes individual sessions by live state (including background commands), adds a sticky status summary bar with one-click jump, elapsed timers with stale alerts, and running/background animations. | ✨ Live preview in app |
 | [Color Tabs](mods/color-tabs) | Turns each project in the sidebar into a colored block with its own icon, like tab groups in Arc. Shows the latest sessions per block, and which block has a session running. | <img src="mods/color-tabs/preview.png" alt="Color Tabs in Claude's sidebar" width="200"> |
 
 Want to add yours? See [Writing a mod](CONTRIBUTING.md).
 
 ## Requirements
 
-- macOS 14 or later, with the Claude desktop app
+- macOS 14 or later, with the Claude desktop app (standard `Claude` or custom-3p `Claude-3p`)
 - Python 3 and git
 - The Xcode command line tools: `xcode-select --install`
 
@@ -29,7 +45,7 @@ Want to add yours? See [Writing a mod](CONTRIBUTING.md).
 **1. Get the code and build the app.** In Terminal:
 
 ```bash
-git clone https://github.com/thomasdqr/claude-desktop-mods ~/Documents/GitHub/claude-desktop-mods
+git clone https://github.com/imfangs/claude-desktop-mods ~/Documents/GitHub/claude-desktop-mods
 python3 ~/Documents/GitHub/claude-desktop-mods/app/build.py
 open ~/Applications/"Claude Desktop Mods.app"
 ```
