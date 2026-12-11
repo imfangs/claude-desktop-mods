@@ -1122,6 +1122,7 @@ struct InstalledRow: View {
             }
             if isOpen {
                 VStack(spacing: 0) {
+                    ModPreviewCard(mod: mod)
                     ForEach(mod.visibleSettings) { spec in
                         SettingRow(mod: mod, spec: spec)
                     }
@@ -1212,6 +1213,571 @@ struct StatusRow: View {
                 Spacer()
                 Badge(text: value, color: ok ? .green : Color.muted)
             }
+        }
+    }
+}
+
+// MARK: - Live previews
+
+private extension Color {
+    /// Blends two colors in sRGB (macOS 14 compatible, avoids macOS 15-only Color.mix).
+    func blended(with other: Color, fraction: CGFloat) -> Color {
+        let a = NSColor(self).usingColorSpace(.sRGB) ?? NSColor.labelColor
+        let b = NSColor(other).usingColorSpace(.sRGB) ?? NSColor.labelColor
+        let f = max(0, min(1, fraction))
+        return Color(nsColor: NSColor(
+            srgbRed: a.redComponent * (1 - f) + b.redComponent * f,
+            green: a.greenComponent * (1 - f) + b.greenComponent * f,
+            blue: a.blueComponent * (1 - f) + b.blueComponent * f,
+            alpha: a.alphaComponent * (1 - f) + b.alphaComponent * f
+        ))
+    }
+}
+
+/// Seamless moving-light stroke around a rounded rectangle, wrapping across the seam.
+private struct OrbitOverlay: View {
+    let color: Color
+    let radius: CGFloat
+    let phase: Double // 0...1
+    var dashFraction: Double = 0.24
+    var lineWidth: CGFloat = 1.5
+
+    var body: some View {
+        let start = phase.truncatingRemainder(dividingBy: 1.0)
+        let end = start + dashFraction
+        ZStack {
+            RoundedRectangle(cornerRadius: radius)
+                .trim(from: start, to: min(end, 1.0))
+                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            if end > 1.0 {
+                RoundedRectangle(cornerRadius: radius)
+                    .trim(from: 0, to: end - 1.0)
+                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            }
+        }
+        .shadow(color: color.opacity(0.85), radius: 3)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Deterministic rising ember particles for the "sparks" animation.
+private struct SparksOverlay: View {
+    let color: Color
+    let time: Double
+    let count: Int
+    let radius: CGFloat
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard size.width > 0, size.height > 0 else { return }
+            for i in 0..<count {
+                let seed = Double(i + 1)
+                let duration = 1.5 + fmod(seed * 0.6180339, 1.4)
+                let offset = fmod(seed * 1.37, duration)
+                let progress = fmod(time + offset, duration) / duration // 0...1
+                let xFrac = 0.05 + fmod(seed * 0.381966, 0.90)
+                let drift = sin(seed * 2.7) * 10.0 * progress
+                let x = size.width * xFrac + drift
+                let y = size.height * (1.05 - progress * 1.1)
+                let baseSize = 2.0 + fmod(seed * 0.73, 1.8)
+                let r = baseSize * (1.0 - 0.65 * progress)
+                let alpha = progress < 0.2 ? (progress / 0.2) * 0.9 : (1.0 - progress) * 0.95
+                let rect = CGRect(x: x - r / 2, y: y - r / 2, width: r, height: r)
+                ctx.opacity = max(0, min(1, alpha))
+                ctx.fill(Path(ellipseIn: rect), with: .color(color))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius))
+        .allowsHitTesting(false)
+    }
+}
+
+struct ModPreviewCard: View {
+    @EnvironmentObject var model: Model
+    @Environment(\.colorScheme) private var systemScheme
+    @State private var darkSurfaceOverride: Bool?
+    let mod: ModInfo
+
+    private var isDarkSurface: Bool { darkSurfaceOverride ?? (systemScheme == .dark) }
+
+    @ViewBuilder var body: some View {
+        if mod.id == "session-status-glow" {
+            previewWrapper(title: "Live preview · 实时状态预览") {
+                SessionStatusGlowPreview(mod: mod, isDark: isDarkSurface)
+            }
+        } else if mod.id == "color-tabs" {
+            previewWrapper(title: "Live preview · 项目块动效预览") {
+                ColorTabsPreview(mod: mod, isDark: isDarkSurface)
+            }
+        }
+    }
+
+    private func previewWrapper<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.muted)
+                Spacer()
+                Button {
+                    darkSurfaceOverride = !isDarkSurface
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isDarkSurface ? "moon.fill" : "sun.max.fill")
+                            .font(.system(size: 10.5))
+                        Text(isDarkSurface ? "深色底" : "浅色底")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(Color.muted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .help("Toggle preview sidebar background")
+            }
+            content()
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .overlay(alignment: .bottom) { Divider().overlay(Color.hairline) }
+    }
+}
+
+private struct SessionStatusGlowPreview: View {
+    @EnvironmentObject var model: Model
+    let mod: ModInfo
+    let isDark: Bool
+
+    private func setting(_ key: String, fallback: String) -> String {
+        guard let spec = mod.settings.first(where: { $0.key == key }) else { return fallback }
+        return model.value(mod, spec) as? String ?? fallback
+    }
+
+    private func boolSetting(_ key: String, fallback: Bool) -> Bool {
+        guard let spec = mod.settings.first(where: { $0.key == key }) else { return fallback }
+        return model.value(mod, spec) as? Bool ?? fallback
+    }
+
+    private struct PaletteColors {
+        let running: Color
+        let waiting: Color
+        let unread: Color
+        let failed: Color
+    }
+
+    private struct IntensityLevels {
+        let bg: Double
+        let bgBreathe: Double
+        let border: Double
+        let glow: Double
+        let shimmer: Double
+        let text: CGFloat
+    }
+
+    private func paletteColors(_ key: String) -> PaletteColors {
+        switch key {
+        case "claude":
+            return PaletteColors(running: Color(hex: "#D97757"), waiting: Color(hex: "#EAB308"),
+                                 unread: Color(hex: "#4ADE80"), failed: Color(hex: "#E05252"))
+        case "neon":
+            return PaletteColors(running: Color(hex: "#00D4FF"), waiting: Color(hex: "#FFD60A"),
+                                 unread: Color(hex: "#00E676"), failed: Color(hex: "#FF3B6B"))
+        case "soft":
+            return PaletteColors(running: Color(hex: "#60A5FA"), waiting: Color(hex: "#FBBF24"),
+                                 unread: Color(hex: "#6EE7B7"), failed: Color(hex: "#F87171"))
+        default:
+            return PaletteColors(running: Color(hex: "#38BDF8"), waiting: Color(hex: "#F59E0B"),
+                                 unread: Color(hex: "#22C55E"), failed: Color(hex: "#EF4444"))
+        }
+    }
+
+    private func intensityLevels(_ key: String) -> IntensityLevels {
+        switch key {
+        case "subtle":
+            return IntensityLevels(bg: 0.08, bgBreathe: 0.18, border: 0.26, glow: 0.20, shimmer: 0.20, text: 0.22)
+        case "vivid":
+            return IntensityLevels(bg: 0.20, bgBreathe: 0.38, border: 0.55, glow: 0.48, shimmer: 0.42, text: 0.44)
+        default:
+            return IntensityLevels(bg: 0.13, bgBreathe: 0.28, border: 0.38, glow: 0.34, shimmer: 0.30, text: 0.32)
+        }
+    }
+
+    var body: some View {
+        let animation = setting("runningAnimation", fallback: "orbit")
+        let rowStyle = setting("rowStyle", fallback: "tint-bar")
+        let palette = paletteColors(setting("palette", fallback: "traffic"))
+        let level = intensityLevels(setting("intensity", fallback: "medium"))
+        let waitingPulse = boolSetting("waitingPulse", fallback: true)
+        let tintTitle = boolSetting("tintTitle", fallback: true)
+
+        let surface = isDark ? Color(hex: "#191918") : Color(hex: "#F4F3EE")
+        let surfaceBorder = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+        let baseText = isDark ? Color(hex: "#E6E4DD") : Color(hex: "#262522")
+        let mutedText = isDark ? Color(hex: "#9B988F") : Color(hex: "#737068")
+
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(mutedText)
+                    Text("workspace")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(mutedText)
+                    Spacer()
+                    Text(animation)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(mutedText.opacity(0.8))
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 2)
+
+                previewRow(
+                    title: "重构侧边栏状态动效",
+                    tag: "运行中",
+                    state: "running",
+                    color: palette.running,
+                    dotColor: palette.running,
+                    animation: animation,
+                    rowStyle: rowStyle,
+                    level: level,
+                    waitingPulse: waitingPulse,
+                    tintTitle: tintTitle,
+                    baseText: baseText,
+                    mutedText: mutedText,
+                    time: t
+                )
+                previewRow(
+                    title: "等待确认权限与变更",
+                    tag: "等你",
+                    state: "waiting",
+                    color: palette.waiting,
+                    dotColor: palette.waiting,
+                    animation: animation,
+                    rowStyle: rowStyle,
+                    level: level,
+                    waitingPulse: waitingPulse,
+                    tintTitle: tintTitle,
+                    baseText: baseText,
+                    mutedText: mutedText,
+                    time: t
+                )
+                previewRow(
+                    title: "已完成 · 未读回复",
+                    tag: "未读",
+                    state: "unread",
+                    color: palette.unread,
+                    dotColor: palette.unread,
+                    animation: animation,
+                    rowStyle: rowStyle,
+                    level: level,
+                    waitingPulse: waitingPulse,
+                    tintTitle: tintTitle,
+                    baseText: baseText,
+                    mutedText: mutedText,
+                    time: t
+                )
+                previewRow(
+                    title: "构建脚本执行失败",
+                    tag: "出错",
+                    state: "failed",
+                    color: palette.failed,
+                    dotColor: palette.failed,
+                    animation: animation,
+                    rowStyle: rowStyle,
+                    level: level,
+                    waitingPulse: waitingPulse,
+                    tintTitle: tintTitle,
+                    baseText: baseText,
+                    mutedText: mutedText,
+                    time: t
+                )
+                previewRow(
+                    title: "普通空闲会话（参照）",
+                    tag: "空闲",
+                    state: "idle",
+                    color: nil,
+                    dotColor: mutedText.opacity(0.35),
+                    animation: animation,
+                    rowStyle: rowStyle,
+                    level: level,
+                    waitingPulse: waitingPulse,
+                    tintTitle: tintTitle,
+                    baseText: baseText,
+                    mutedText: mutedText,
+                    time: t
+                )
+            }
+            .padding(8)
+            .background(surface, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(surfaceBorder))
+        }
+    }
+
+    @ViewBuilder
+    private func previewRow(
+        title: String,
+        tag: String,
+        state: String,
+        color: Color?,
+        dotColor: Color,
+        animation: String,
+        rowStyle: String,
+        level: IntensityLevels,
+        waitingPulse: Bool,
+        tintTitle: Bool,
+        baseText: Color,
+        mutedText: Color,
+        time: Double
+    ) -> some View {
+        let radius: CGFloat = 8
+        let isRunning = state == "running"
+        let isWaiting = state == "waiting"
+        let wave = 0.5 - 0.5 * cos(time * 2.0 * .pi / (isRunning ? 2.2 : 2.6)) // 0...1 smooth pulse
+
+        let bgOpacity: Double = {
+            guard color != nil else { return 0 }
+            if rowStyle == "bar" { return 0 }
+            let base = rowStyle == "outline" ? level.bg * 0.5 : level.bg
+            if isRunning && animation == "breathe" {
+                return base + (level.bgBreathe - base) * wave
+            }
+            return base
+        }()
+
+        let borderOpacity: Double = {
+            guard color != nil else { return 0 }
+            if isRunning && animation == "pulse" { return 0.25 + 0.65 * wave }
+            if isWaiting && waitingPulse { return 0.22 + 0.55 * wave }
+            switch rowStyle {
+            case "outline": return level.border
+            case "tint-bar": return level.border * 0.6
+            case "tint": return level.border * 0.55
+            default: return 0
+            }
+        }()
+
+        let showBar = color != nil && (rowStyle == "tint-bar" || rowStyle == "bar")
+        let glowRadius: CGFloat = {
+            guard color != nil else { return 0 }
+            if isRunning && (animation == "pulse" || animation == "breathe") { return CGFloat(8 * wave) }
+            if isWaiting && waitingPulse { return CGFloat(6 * wave) }
+            return 0
+        }()
+        let titleColor: Color = {
+            guard let color, tintTitle else { return baseText }
+            return baseText.blended(with: color, fraction: level.text)
+        }()
+        let titleWeight: Font.Weight = (tintTitle && (isRunning || isWaiting || state == "failed")) ? .medium : .regular
+
+        ZStack {
+            if let color {
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(color.opacity(bgOpacity))
+
+                if isRunning && animation == "shimmer" {
+                    GeometryReader { geo in
+                        let sweep = fmod(time / 2.1, 1.0)
+                        let bandW = max(geo.size.width * 0.45, 40)
+                        let x = -bandW + (geo.size.width + bandW * 2) * sweep
+                        LinearGradient(
+                            colors: [.clear, color.opacity(level.shimmer), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: bandW)
+                        .offset(x: x)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: radius))
+                    .allowsHitTesting(false)
+                }
+
+                if isRunning && animation == "bar" {
+                    GeometryReader { geo in
+                        let sweep = fmod(time / 1.5, 1.0)
+                        let barW = geo.size.width * 0.42
+                        let x = -barW + (geo.size.width + barW) * sweep
+                        LinearGradient(
+                            colors: [.clear, color, .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: barW, height: 2)
+                        .position(x: x + barW / 2, y: geo.size.height - 1)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: radius))
+                    .allowsHitTesting(false)
+                }
+
+                if isRunning && animation == "sparks" {
+                    SparksOverlay(color: color, time: time, count: 10, radius: radius)
+                }
+
+                if showBar {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(color)
+                            .frame(width: 3)
+                        Spacer(minLength: 0)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: radius))
+                    .allowsHitTesting(false)
+                }
+
+                if borderOpacity > 0 {
+                    RoundedRectangle(cornerRadius: radius)
+                        .strokeBorder(color.opacity(borderOpacity), lineWidth: (isRunning && animation == "pulse") ? 1.5 : 1)
+                }
+
+                if isRunning && animation == "orbit" {
+                    OrbitOverlay(color: color, radius: radius, phase: time / 2.6, dashFraction: 0.24, lineWidth: 1.5)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .opacity(isRunning ? (0.45 + 0.55 * wave) : 1.0)
+                Text(title)
+                    .font(.system(size: 12, weight: titleWeight))
+                    .foregroundStyle(titleColor)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(tag)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(color ?? mutedText)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background((color ?? mutedText).opacity(color != nil ? 0.14 : 0.08),
+                                in: RoundedRectangle(cornerRadius: 4))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+        .frame(height: 28)
+        .shadow(color: (color ?? .clear).opacity(glowRadius > 0 ? level.glow * wave : 0), radius: glowRadius)
+    }
+}
+
+private struct ColorTabsPreview: View {
+    @EnvironmentObject var model: Model
+    let mod: ModInfo
+    let isDark: Bool
+
+    var body: some View {
+        let animation: String = {
+            guard let spec = mod.settings.first(where: { $0.key == "runningAnimation" }) else { return "orbit" }
+            return model.value(mod, spec) as? String ?? "orbit"
+        }()
+        let accent = Color(hex: "#3DBE7A")
+        let surface = isDark ? Color(hex: "#191918") : Color(hex: "#F4F3EE")
+        let surfaceBorder = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+        let baseText = isDark ? Color(hex: "#E6E4DD") : Color(hex: "#262522")
+        let titleColor = baseText.blended(with: accent, fraction: 0.65)
+        let softText = baseText.blended(with: accent, fraction: 0.25)
+
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            let wave = 0.5 - 0.5 * cos(t * 2.0 * .pi / 2.4)
+            let radius: CGFloat = 12
+            let bgAlpha = animation == "breathe" ? (0.11 + 0.13 * wave) : 0.11
+
+            ZStack {
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(accent.opacity(bgAlpha))
+
+                if animation == "shimmer" {
+                    GeometryReader { geo in
+                        let sweep = fmod(t / 2.2, 1.0)
+                        let bandW = max(geo.size.width * 0.45, 50)
+                        let x = -bandW + (geo.size.width + bandW * 2) * sweep
+                        LinearGradient(colors: [.clear, accent.opacity(0.24), .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: bandW)
+                            .offset(x: x)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: radius))
+                }
+
+                if animation == "bar" {
+                    GeometryReader { geo in
+                        let sweep = fmod(t / 1.6, 1.0)
+                        let barW = geo.size.width * 0.40
+                        let x = -barW + (geo.size.width + barW) * sweep
+                        LinearGradient(colors: [.clear, accent, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: barW, height: 2)
+                            .position(x: x + barW / 2, y: geo.size.height - 1)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: radius))
+                }
+
+                if animation == "sparks" {
+                    SparksOverlay(color: accent, time: t, count: 16, radius: radius)
+                }
+
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(
+                        accent.opacity(animation == "pulse" ? (0.20 + 0.60 * wave) : 0.18),
+                        lineWidth: animation == "pulse" ? 1.5 : 1
+                    )
+
+                if animation == "orbit" {
+                    OrbitOverlay(color: accent, radius: radius, phase: t / 3.0, dashFraction: 0.22, lineWidth: 1.5)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(accent.opacity(0.26))
+                                .frame(width: 22, height: 22)
+                            Image(systemName: "leaf.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(titleColor)
+                            if animation == "spinner" {
+                                OrbitOverlay(color: accent, radius: 7, phase: t / 1.1, dashFraction: 0.35, lineWidth: 1.5)
+                                    .frame(width: 26, height: 26)
+                            }
+                            if animation == "dot" {
+                                Circle()
+                                    .fill(accent)
+                                    .frame(width: 6, height: 6)
+                                    .shadow(color: accent.opacity(0.7 * (1 - wave)), radius: CGFloat(4 * wave))
+                                    .offset(x: 10, y: -10)
+                            }
+                        }
+                        Text("my-project")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(titleColor)
+                        Spacer()
+                        Text(animation)
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(softText.opacity(0.7))
+                    }
+                    HStack(spacing: 6) {
+                        Circle().fill(accent).frame(width: 5, height: 5).opacity(0.4 + 0.6 * wave)
+                        Text("正在运行的示例会话")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(softText)
+                    }
+                    .padding(.leading, 6)
+                    HStack(spacing: 6) {
+                        Circle().fill(softText.opacity(0.3)).frame(width: 5, height: 5)
+                        Text("空闲的示例会话")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(softText.opacity(0.75))
+                    }
+                    .padding(.leading, 6)
+                }
+                .padding(10)
+            }
+            .shadow(color: accent.opacity(animation == "pulse" ? 0.30 * wave : 0), radius: CGFloat(10 * wave))
+            .padding(8)
+            .background(surface, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(surfaceBorder))
         }
     }
 }
