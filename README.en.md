@@ -5,7 +5,7 @@
 A modular sidebar customization framework and macOS menu bar app for **Claude Desktop**, featuring **per-session status colors & animations, background-command detection, a sticky status summary bar with one-click jump, live in-app previews, and hot reload without restarting Claude**. `Claude.app` itself is never modified.
 
 <p align="center">
-  <img src="docs/app-installed.png" alt="The Claude Desktop Mods app with mod settings open" width="560">
+  <img src="docs/sidebar-showcase.png" alt="Dark and light sidebar showcase with 6 session states, sticky summary bar, and elapsed timers" width="760">
 </p>
 
 > **Unofficial.** Not made, supported, or endorsed by Anthropic. CDM runs through Claude's
@@ -19,6 +19,10 @@ A modular sidebar customization framework and macOS menu bar app for **Claude De
 
 Color-codes every individual session row in Claude's Code sidebar across **6 live states** so you can triage a dozen concurrent sessions at a glance:
 
+<p align="center">
+  <img src="docs/animations-demo.gif" alt="Animated showcase of 6 motion styles: orbit, shimmer, pulse, breathe, loading bar, sparks" width="680">
+</p>
+
 | State | Default Color | Visual & Motion | Detection |
 | --- | --- | --- | --- |
 | **Running** | Sky Blue `#38BDF8` | Moving light (`orbit`), shimmer, pulsing border, breathing color, loading bar, sparks, or static | `.df-tab-dot-running`, `data-attention`, status labels |
@@ -29,8 +33,12 @@ Color-codes every individual session row in Claude's Code sidebar across **6 liv
 | **Idle** | Untouched | Clean native look | Default |
 
 - **Sticky top status summary bar + one-click jump**: Appears at the top of the sidebar only when active sessions exist (`Waiting → Failed → Running → Background → Unread`). Click any pill to cycle through matching sessions — auto-expanding collapsed sections or Color Tabs' "Show more", scrolling smoothly, flashing a focus ring, and switching straight to the session.
-- **Elapsed duration badge + stale alert**: Compact monospace timer chip (`45s`, `3m`, `18m`) on running, background, and waiting rows. Entry timestamps persist in `localStorage` across hot reloads, auto-fade on row hover so native controls stay clear, and highlight amber (`18m!`) once a running/background session exceeds your configured threshold (default `15 min`).
+- **Elapsed duration badge + stale alert**: Compact monospace timer chip (`45s`, `3m`, `18m`) on running, background, and waiting rows, positioned cleanly to the left of Claude's native status dot with zero overlap. Entry timestamps persist in `localStorage` across hot reloads, auto-fade on row hover so native controls stay clear, and highlight amber (`18m!`) once a running/background session exceeds your configured threshold (default `15 min`).
 - **Customizable look**: 4 palettes (`Classic`, `Warm Claude`, `Vivid`, `Soft pastel`), 4 row styles (`tint-bar`, `tint`, `bar`, `outline`), and 3 intensity levels.
+
+<p align="center">
+  <img src="docs/palettes-styles.png" alt="4 status color palettes and 4 row highlight styles" width="700">
+</p>
 
 ### 2. Colored Project Blocks ([Color Tabs](mods/color-tabs))
 
@@ -43,6 +51,10 @@ Turns each project section and scheduled routines group into an Arc-style colore
 ### 3. Live Animated Preview in the Mac App
 
 Expand **Session Status Glow** or **Color Tabs** settings to preview all 6 session states, summary pills, elapsed/stale timers, animations, palettes, and light/dark sidebar backgrounds at 60 fps before clicking **Apply**.
+
+<p align="center">
+  <img src="docs/app-live-preview.png" alt="Menu bar app with live animated preview card and no-restart hot reload bar" width="720">
+</p>
 
 ### 4. Hot Reload Without Restarting Claude + Closed-Loop Verification
 
@@ -68,7 +80,7 @@ Automatically detects whether your active Claude Desktop profile is standard `Cl
 
 | Mod | What it does | Preview |
 | --- | --- | --- |
-| [Session Status Glow](mods/session-status-glow) | Per-session 6-state color coding (including background commands), sticky summary bar with one-click jump, elapsed timers & stale alerts, and running/background animations. | Live preview in app |
+| [Session Status Glow](mods/session-status-glow) | Per-session 6-state color coding (including background commands), sticky summary bar with one-click jump, elapsed timers & stale alerts, and running/background animations. | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow preview" width="200"> |
 | [Color Tabs](mods/color-tabs) | Turns each project in the sidebar into a colored block with its own Lucide icon, row limit, and optional running animation. | <img src="mods/color-tabs/preview.png" alt="Color Tabs in Claude's sidebar" width="200"> |
 
 Want to build your own mod? See [CONTRIBUTING.md](CONTRIBUTING.md).

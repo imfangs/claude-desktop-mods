@@ -281,10 +281,23 @@ function activate(api) {
 
     /* Right-side compact meta container (elapsed timer + background breathing dot). */
     [data-ssg-meta] {
-      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+      position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
       display: inline-flex; align-items: center; gap: 5px;
       pointer-events: none; z-index: 3;
       transition: opacity 140ms ease;
+    }
+    /* When the row has Claude's native right-side status dot ([data-row-decoration]), sit cleanly to its left. */
+    [data-ssg-state="running"] > [data-ssg-meta],
+    [data-ssg-state="waiting"] > [data-ssg-meta],
+    [data-ssg-state]:has([data-row-decoration]) > [data-ssg-meta] {
+      right: 30px;
+    }
+    /* Reserve room on the main title button so long titles ellipsize cleanly before the timer chip. */
+    [data-ssg-has-meta="1"] [data-row-main-button] {
+      padding-right: 52px !important;
+    }
+    [data-ssg-has-meta="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
+      padding-right: 72px !important;
     }
     /* Hide meta on row hover so native more-options/archive controls stay unobstructed. */
     [data-ssg-state]:hover > [data-ssg-meta],
@@ -489,8 +502,10 @@ function activate(api) {
     let meta = row.querySelector(":scope > [data-ssg-meta]");
     if (!wantDot && !timerText) {
       meta?.remove();
+      row.removeAttribute("data-ssg-has-meta");
       return;
     }
+    row.setAttribute("data-ssg-has-meta", "1");
     if (!meta) {
       meta = document.createElement("span");
       meta.setAttribute("data-ssg-meta", "");
@@ -704,6 +719,7 @@ function activate(api) {
     summaryEl = null;
     document.querySelectorAll("[data-ssg-summary], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
+    document.querySelectorAll("[data-ssg-has-meta]").forEach((el) => el.removeAttribute("data-ssg-has-meta"));
     document.querySelectorAll("[data-ssg-flash]").forEach((el) => el.removeAttribute("data-ssg-flash"));
   });
   apply();

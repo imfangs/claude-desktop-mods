@@ -23,7 +23,7 @@
 
 ## 当前状态（2026-12-11）
 
-- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.5.0` + `dev_loop.py all` 实测通过——
-  - `primed+hot`（首次）与 `fast`（二次，68 KB）热重载均返回真实 `copy()` 确认：`color-tabs@1.5.1, session-status-glow@1.2.0`、`hasAssetsCache: true`。
-  - 真机 DOM 回读确认：`summaryMounted: true`（挂于 `.dframe-nav-scroll`，胶囊显示 `2 运行`）、运行中会话流光（`hasOrbit: true`）与跨热重载保留的耗时徽章（`timer: "1m"`）全部生效。
-- 注：`background`（后台命令）状态检测已随 `1.2.0` 上线，待下次实际有非当前会话挂后台 Bash 命令时可通过 `python3 dev_loop.py verify` 直接核实其 React Fiber `bg` 字段命中情况。
+- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.5.1` + `session-status-glow@1.2.1` + `dev_loop.py all` 实测通过——
+  - 修复计时芯片与原生浮动状态点重叠问题：当行含 `[data-row-decoration]` / `running` / `waiting` 时 `[data-ssg-meta]` 右移至 `right: 30px` 且主标题预留 `padding-right: 72px`，真机像素坐标回读验证 `metaRect [272..296]` 与 `decRect [298..322]` / `dotRect [307..313]` **零像素重叠**。
+  - 已生成全套无隐私 2x 展示图与 6 动效循环 GIF（`docs/sidebar-showcase.png`、`docs/animations-demo.gif`、`docs/palettes-styles.png`、`docs/app-live-preview.png`、`mods/session-status-glow/preview.png`）并完成视觉验收，嵌入中文默认 `README.md`、英文 `README.en.md` 与 Mod README。
+- 注：`background`（后台命令）状态检测已随 `1.2.1` 上线，待下次实际有非当前会话挂后台 Bash 命令时可通过 `python3 dev_loop.py verify` 直接核实其 React Fiber `bg` 字段命中情况。
