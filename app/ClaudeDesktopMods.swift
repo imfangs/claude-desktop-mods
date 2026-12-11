@@ -586,37 +586,92 @@ final class Model: ObservableObject {
     }
 
     /// Sends the changed settings to the mods running in Claude, which restart with them.
+    /// Uses clipboard paste (immune to IME & CodeMirror auto-closing brackets) plus copy() ack.
     func applyLiveSettings() async {
         let changes = liveChanges
         guard !changes.isEmpty,
               let json = try? JSONSerialization.data(withJSONObject: changes, options: [.sortedKeys, .withoutEscapingSlashes])
         else { return }
-        let command = "window.__cdm?.configure(\(String(decoding: json, as: UTF8.self)))"
+        let payload = String(decoding: json, as: UTF8.self)
+        let command = "copy(JSON.stringify((() => { try { window.__cdm?.configure(\(payload)); return { ok: true }; } catch (e) { return { ok: false, error: String(e) }; } })()))"
+
+        let pasteSnapshot = PasteboardSnapshot.capture()
+        defer { pasteSnapshot.restore() }
+
+        let sentinel = "__CDM_APPLY_SENTINEL__"
+        var acked = false
+        var stepLog = "start"
+
         let sent = await inDevTools("Applying settings…") { pid, devTools in
-            // The command menu's Show Console puts the cursor in the console.
-            Automation.press(Key.p, [.maskCommand, .maskShift], to: pid)
-            guard await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30), {
-                Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
-            }) else { return false }
-            Automation.type("Show Console", to: pid)
-            try? await Task.sleep(for: .milliseconds(200))
-            Automation.press(Key.enter, to: pid)
-            // Types into Claude only while the cursor is in DevTools, never in a chat.
-            guard await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30), {
-                Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid)
-            }) else { return false }
-            Automation.type(command, to: pid)
-            try? await Task.sleep(for: .milliseconds(150))
-            Automation.press(Key.enter, to: pid)
-            return true
+            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
+            stepLog = console.detail
+            guard console.ok else { return false }
+
+            let pb = NSPasteboard.general
+            func sendOnce() async -> String? {
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return nil }
+                pb.clearContents()
+                pb.setString(command, forType: .string)
+                Automation.press(Key.v, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(220))
+                guard Automation.isFocused(devTools, of: pid) else { return nil }
+                pb.clearContents()
+                pb.setString(sentinel, forType: .string)
+                Automation.press(Key.enter, to: pid)
+                var got: String?
+                _ = await waitUntil(timeout: .milliseconds(3000), interval: .milliseconds(30)) {
+                    guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
+                    got = cur
+                    return true
+                }
+                return got
+            }
+
+            try? await Task.sleep(for: .milliseconds(120))
+            var ack = await sendOnce()
+            if ack == nil && !selfXssCleared {
+                // Unlock Chromium's one-time allow-pasting gate and retry once.
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
+                pb.clearContents()
+                pb.setString("void 0", forType: .string)
+                Automation.press(Key.v, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(160))
+                Automation.press(Key.a, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(40))
+                Automation.press(Key.delete, [], to: pid)
+                try? await Task.sleep(for: .milliseconds(60))
+                Automation.type("allow pasting", to: pid)
+                try? await Task.sleep(for: .milliseconds(100))
+                Automation.press(Key.enter, to: pid)
+                try? await Task.sleep(for: .milliseconds(200))
+                Automation.press(Key.a, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(40))
+                Automation.press(Key.delete, [], to: pid)
+                try? await Task.sleep(for: .milliseconds(80))
+                ack = await sendOnce()
+            }
+            stepLog += " -> ack=\(ack ?? "nil")"
+            if let ack, ack.contains("\"ok\":true") {
+                acked = true
+                return true
+            }
+            return false
         }
+
         // Claude came to the front for DevTools: give the window back to the user's next change.
         Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
-        guard sent else { return }
+        guard sent, acked else {
+            log("Apply live settings failed [\(stepLog)]")
+            message = "Couldn't apply settings. Try Hot reload."
+            return
+        }
+        selfXssCleared = true
+        needsPersistOnQuit = true
         var applied = appliedSettings["mods"] as? [String: Any] ?? [:]
         let current = modSettings["mods"] as? [String: Any] ?? [:]
         for id in changes.keys { applied[id] = current[id] }
         appliedSettings["mods"] = applied
+        log("Applied live settings: \(changes.keys.sorted().joined(separator: ", "))")
         message = "Applied in Claude."
     }
 
