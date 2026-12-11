@@ -74,6 +74,92 @@ function claudeDesktopMods(mods, builtAt) {
     return null;
   };
 
+  const fiberOf = (el) => {
+    if (!el) return null;
+    for (const key of Object.keys(el)) {
+      if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) return el[key];
+    }
+    return null;
+  };
+
+  const sessionIdOfRow = (row) => {
+    const key = row?.getAttribute?.("data-row-key") || "";
+    return key.startsWith("code:") ? key.slice(5) : key;
+  };
+
+  const matchesSession = (obj, sid) => {
+    if (!obj || typeof obj !== "object") return false;
+    const id = obj.sessionId ?? obj.id ?? obj.rowKey ?? obj.key;
+    if (id === undefined || id === null) return true;
+    const s = String(id);
+    return !sid || s === sid || s === `code:${sid}` || s.endsWith(`:${sid}`);
+  };
+
+  const inspectBackgroundObj = (obj, sid) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const hasFields = "hasBackgroundActivity" in obj
+      || "hasBackgroundWork" in obj
+      || "wakesSoon" in obj
+      || "backgroundTasks" in obj
+      || "loops" in obj;
+    if (!hasFields) return null;
+    if (!matchesSession(obj, sid)) return null;
+    const tasks = Array.isArray(obj.backgroundTasks) ? obj.backgroundTasks.length : 0;
+    const loops = Array.isArray(obj.loops) ? obj.loops.length : 0;
+    const hasActivity = obj.hasBackgroundActivity === true;
+    const hasWork = obj.hasBackgroundWork === true;
+    const wakesSoon = obj.wakesSoon === true;
+    return {
+      active: hasActivity || hasWork || wakesSoon || tasks > 0 || loops > 0,
+      hasBackgroundActivity: hasActivity,
+      hasBackgroundWork: hasWork,
+      wakesSoon,
+      tasks,
+      loops,
+    };
+  };
+
+  const scanCandidateContainer = (container, sid) => {
+    if (!container || typeof container !== "object") return null;
+    const direct = inspectBackgroundObj(container, sid);
+    if (direct) return direct;
+    for (const k of ["session", "item", "row", "entry", "data", "source", "model", "node", "_originalSession"]) {
+      const child = container[k];
+      if (!child || typeof child !== "object") continue;
+      const hit = inspectBackgroundObj(child, sid);
+      if (hit) return hit;
+      if (child.data && typeof child.data === "object") {
+        const nested = inspectBackgroundObj(child.data, sid);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  };
+
+  const readFiberBackground = (row) => {
+    const sid = sessionIdOfRow(row);
+    const startNodes = [row, row.querySelector?.("[data-row]"), row.querySelector?.("[data-row-main-button]")];
+    const visited = new Set();
+    for (const node of startNodes) {
+      let fiber = fiberOf(node);
+      for (let depth = 0; fiber && depth < 26; depth++, fiber = fiber.return) {
+        if (visited.has(fiber)) break;
+        visited.add(fiber);
+        const fromProps = scanCandidateContainer(fiber.memoizedProps, sid);
+        if (fromProps) return fromProps;
+        // Also inspect hook values (e.g. Zustand selectors / useMemo) on row components
+        let hook = fiber.memoizedState;
+        for (let h = 0; hook && h < 16; h++, hook = hook.next) {
+          const val = hook.memoizedState;
+          if (!val || typeof val !== "object") continue;
+          const fromHook = scanCandidateContainer(val, sid);
+          if (fromHook) return fromHook;
+        }
+      }
+    }
+    return { active: false, hasBackgroundActivity: false, hasBackgroundWork: false, wakesSoon: false, tasks: 0, loops: 0 };
+  };
+
   const sidebar = {
     sections: () => [...document.querySelectorAll("[data-group-section]")],
     rows: (root = document) => [...root.querySelectorAll('[data-row-key^="code:"]')],
@@ -87,6 +173,7 @@ function claudeDesktopMods(mods, builtAt) {
     isOpen: (section) => section.querySelector("[data-group-toggle]")?.getAttribute("aria-expanded") !== "false",
     rowList: (section) => [...section.children].find((child) => child.querySelector('[data-row-key^="code:"]')),
     nativeShowMore: (rowList) => rowList.querySelector(':scope > [data-row-key^="label:showmore:"]'),
+    rowBackground: (row) => readFiberBackground(row),
     rowState(row) {
       if (!row) return "idle";
       // 1. Explicit data attributes / Claude 5 running class
@@ -115,6 +202,10 @@ function claudeDesktopMods(mods, builtAt) {
         const byColor = colorHueState(el);
         if (byColor) return byColor;
       }
+
+      // 4. Background shell command / background task activity from React Fiber session state
+      if (readFiberBackground(row).active) return "background";
+
       return "idle";
     },
     isRunning: (section) => Boolean(section.querySelector('.df-tab-dot-running, [data-attention="working"]'))

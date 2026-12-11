@@ -1,8 +1,8 @@
 {
   "id": "session-status-glow",
   "name": "Session Status Glow",
-  "version": "1.0.0",
-  "description": "Color-codes each sidebar session by status with moving-light, pulse, shimmer or breathing animations while running.",
+  "version": "1.1.0",
+  "description": "Color-codes each sidebar session by status (including background commands) with moving-light, pulse, shimmer or breathing animations.",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },
   "main": "main.js",
@@ -12,7 +12,7 @@
       "key": "runningAnimation",
       "type": "choice",
       "label": "Running animation",
-      "description": "Animation shown on each running session row.",
+      "description": "Animation shown on each actively running session row.",
       "options": [
         { "value": "orbit", "label": "Moving light (流光环绕)" },
         { "value": "shimmer", "label": "Shimmer (光带扫过)" },
@@ -23,6 +23,21 @@
         { "value": "none", "label": "None (静态着色)" }
       ],
       "default": "orbit"
+    },
+    {
+      "key": "backgroundAnimation",
+      "type": "choice",
+      "label": "Background command animation",
+      "description": "Animation shown on idle sessions with a background command or loop still running.",
+      "options": [
+        { "value": "breathe", "label": "Breathing color (柔和呼吸)" },
+        { "value": "pulse", "label": "Pulsing border (缓慢脉冲)" },
+        { "value": "bar", "label": "Loading bar (底部细流光)" },
+        { "value": "shimmer", "label": "Shimmer (光带扫过)" },
+        { "value": "orbit", "label": "Moving light (流光环绕)" },
+        { "value": "none", "label": "None (静态着色)" }
+      ],
+      "default": "breathe"
     },
     {
       "key": "rowStyle",
@@ -41,12 +56,12 @@
       "key": "palette",
       "type": "choice",
       "label": "Status color palette",
-      "description": "Color scheme for running, waiting, unread and failed sessions.",
+      "description": "Color scheme for running, background, waiting, unread and failed sessions.",
       "options": [
-        { "value": "traffic", "label": "Classic (蓝运行 / 橙等你 / 绿未读 / 红出错)" },
-        { "value": "claude", "label": "Warm Claude (陶土运行 / 琥珀等你 / 苔绿未读 / 砖红出错)" },
-        { "value": "neon", "label": "Vivid (青蓝运行 / 明黄等你 / 翠绿未读 / 玫红出错)" },
-        { "value": "soft", "label": "Soft pastel (柔蓝 / 暖杏 / 薄荷 / 柔红)" }
+        { "value": "traffic", "label": "Classic (蓝运行 / 紫后台 / 橙等你 / 绿未读 / 红出错)" },
+        { "value": "claude", "label": "Warm Claude (陶土运行 / 薰衣草后台 / 琥珀等你 / 苔绿未读 / 砖红出错)" },
+        { "value": "neon", "label": "Vivid (青蓝运行 / 电光紫后台 / 明黄等你 / 翠绿未读 / 玫红出错)" },
+        { "value": "soft", "label": "Soft pastel (柔蓝 / 淡紫 / 暖杏 / 薄荷 / 柔红)" }
       ],
       "default": "traffic"
     },
