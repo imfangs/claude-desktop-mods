@@ -16,8 +16,11 @@ from pathlib import Path
 
 LOG_PATH = Path.home() / "Library/Logs/Claude Desktop Mods.log"
 VERIFY_PATH = Path("/tmp/cdm-verify.json")
+IMPORT_IN_PATH = Path("/tmp/cdm-topic-import.json")
+IMPORT_ACK_PATH = Path("/tmp/cdm-topic-import-ack.json")
 NOTIF_RELOAD = "local.claude-desktop-mods.hot-reload"
 NOTIF_VERIFY = "local.claude-desktop-mods.verify"
+NOTIF_IMPORT_TOPICS = "local.claude-desktop-mods.import-topics"
 
 
 def post_distributed_notification(name: str) -> None:
@@ -82,6 +85,33 @@ def run_verify(timeout: float = 20.0) -> dict:
     sys.exit("Timed out waiting for /tmp/cdm-verify.json.")
 
 
+def run_import_topics(src_path: str, timeout: float = 20.0) -> dict:
+    ensure_app_running()
+    payload = Path(src_path).read_text(encoding="utf-8")
+    json.loads(payload)  # validate JSON
+    IMPORT_IN_PATH.write_text(payload, encoding="utf-8")
+    if IMPORT_ACK_PATH.exists():
+        IMPORT_ACK_PATH.unlink()
+    post_distributed_notification(NOTIF_IMPORT_TOPICS)
+    deadline = time.time() + timeout
+    try:
+        while time.time() < deadline:
+            if IMPORT_ACK_PATH.exists() and IMPORT_ACK_PATH.stat().st_size > 0:
+                text = IMPORT_ACK_PATH.read_text(encoding="utf-8", errors="ignore").strip()
+                if text:
+                    data = json.loads(text)
+                    print(json.dumps(data, indent=2, ensure_ascii=False))
+                    if not data.get("ok"):
+                        sys.exit(1)
+                    return data
+            time.sleep(0.2)
+        sys.exit("Timed out waiting for /tmp/cdm-topic-import-ack.json.")
+    finally:
+        for p in (IMPORT_IN_PATH, IMPORT_ACK_PATH):
+            if p.exists():
+                p.unlink()
+
+
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "all"
     if cmd == "reload":
@@ -92,8 +122,12 @@ def main() -> None:
         run_reload()
         time.sleep(0.8)
         run_verify()
+    elif cmd == "import-topics":
+        if len(sys.argv) < 3:
+            sys.exit("Usage: python3 dev_loop.py import-topics <path-to-json>")
+        run_import_topics(sys.argv[2])
     else:
-        sys.exit(f"Unknown command: {cmd} (use reload | verify | all)")
+        sys.exit(f"Unknown command: {cmd} (use reload | verify | all | import-topics <json>)")
 
 
 if __name__ == "__main__":

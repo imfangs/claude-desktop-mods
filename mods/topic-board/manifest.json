@@ -1,7 +1,7 @@
 {
   "id": "topic-board",
   "name": "Topic Board",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Bubble-style Topic focus board inside Claude Desktop: organize sessions into proportional colored Topic spaces with drag-and-drop and live status sync.",
   "author": "imfangs",
   "icon": { "symbol": "square.grid.2x2.fill", "color": "#7FA3B8" },

@@ -457,6 +457,11 @@ final class Model: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in await self?.verifyLiveState() }
         }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("local.claude-desktop-mods.import-topics"), object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.importTopicsFromTempFile() }
+        }
     }
 
     private func handleClaudeQuit() async {
@@ -1092,6 +1097,64 @@ final class Model: ObservableObject {
             let err = "{\"ok\":false,\"sent\":\(sent),\"captured\":\(captured != nil),\"message\":\"\(message ?? "")\"}\n"
             try? err.write(to: outURL, atomically: true, encoding: .utf8)
             log("Verify failed: sent=\(sent), captured=\(captured != nil)")
+        }
+    }
+
+    /// Imports a local JSON payload from /tmp/cdm-topic-import.json into window.__cdmTopicBoard.
+    func importTopicsFromTempFile() async {
+        let inURL = URL(fileURLWithPath: "/tmp/cdm-topic-import.json")
+        let outURL = URL(fileURLWithPath: "/tmp/cdm-topic-import-ack.json")
+        try? FileManager.default.removeItem(at: outURL)
+        guard canHotReload,
+              let raw = try? String(contentsOf: inURL, encoding: .utf8),
+              !raw.isEmpty else {
+            try? "{\"ok\":false,\"error\":\"missing input or canHotReload=false\"}\n".write(to: outURL, atomically: true, encoding: .utf8)
+            return
+        }
+        let b64 = Data(raw.utf8).base64EncodedString()
+        let cmd = """
+        copy(JSON.stringify((() => {
+          try {
+            const bin = atob("\(b64)");
+            const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+            const payload = JSON.parse(new TextDecoder().decode(bytes));
+            return window.__cdmTopicBoard?.importBoard(payload, { openAfter: true }) ?? { ok: false, error: "topic-board not loaded" };
+          } catch (e) {
+            return { ok: false, error: String(e) };
+          }
+        })()))
+        """.replacingOccurrences(of: "\n", with: " ")
+
+        let pasteSnapshot = PasteboardSnapshot.capture()
+        var captured: String?
+        let sentinel = "__CDM_IMPORT_SENTINEL__"
+        let sent = await inDevTools("Importing Topics…") { pid, devTools in
+            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
+            guard console.ok else { return false }
+            let pb = NSPasteboard.general
+            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
+            pb.clearContents()
+            pb.setString(cmd, forType: .string)
+            Automation.press(Key.v, .maskCommand, to: pid)
+            try? await Task.sleep(for: .milliseconds(260))
+            guard Automation.isFocused(devTools, of: pid) else { return false }
+            pb.clearContents()
+            pb.setString(sentinel, forType: .string)
+            Automation.press(Key.enter, to: pid)
+            _ = await waitUntil(timeout: .milliseconds(3000), interval: .milliseconds(40)) {
+                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
+                captured = cur
+                return true
+            }
+            return true
+        }
+        pasteSnapshot.restore()
+        if sent, let json = captured {
+            try? (json + "\n").write(to: outURL, atomically: true, encoding: .utf8)
+            log("Imported Topic Board data: \(json)")
+        } else {
+            try? "{\"ok\":false,\"sent\":\(sent)}\n".write(to: outURL, atomically: true, encoding: .utf8)
+            log("Import Topic Board failed")
         }
     }
 
