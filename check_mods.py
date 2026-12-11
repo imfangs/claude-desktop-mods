@@ -52,8 +52,11 @@ def check_settings(settings):
             low, high = spec.get("min"), spec.get("max")
             if not all(isinstance(n, int) for n in (low, high, default)) or not low <= default <= high:
                 problems.append(f"setting {key!r}: a number needs whole min, max and default, in that order")
-        elif kind not in ("toggle", "choice", "number", "hidden"):
-            problems.append(f"setting {key!r}: type is choice, toggle, number or hidden")
+        elif kind == "shortcut":
+            if not isinstance(default, str):
+                problems.append(f"setting {key!r}: a shortcut's default must be a string (or empty for off)")
+        elif kind not in ("toggle", "choice", "number", "shortcut", "hidden"):
+            problems.append(f"setting {key!r}: type is choice, toggle, number, shortcut or hidden")
     return problems
 
 

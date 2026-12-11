@@ -1673,6 +1673,16 @@ struct SettingRow: View {
                 }
                 .fixedSize()
             }
+        case "shortcut":
+            row {
+                ShortcutRecorder(
+                    value: Binding(
+                        get: { model.value(mod, spec) as? String ?? (spec.defaultValue as? String ?? "") },
+                        set: { model.setValue(mod, spec, $0) }
+                    ),
+                    defaultValue: spec.defaultValue as? String ?? ""
+                )
+            }
         default:
             EmptyView()
         }
@@ -1689,6 +1699,161 @@ struct SettingRow: View {
                 Spacer(minLength: 8)
                 control()
             }
+        }
+    }
+}
+
+enum ShortcutCodec {
+    private static let keyCodeToWebCode: [UInt16: String] = [
+        0: "KeyA", 1: "KeyS", 2: "KeyD", 3: "KeyF", 4: "KeyH", 5: "KeyG", 6: "KeyZ", 7: "KeyX",
+        8: "KeyC", 9: "KeyV", 11: "KeyB", 12: "KeyQ", 13: "KeyW", 14: "KeyE", 15: "KeyR",
+        16: "KeyY", 17: "KeyT", 18: "Digit1", 19: "Digit2", 20: "Digit3", 21: "Digit4",
+        22: "Digit6", 23: "Digit5", 24: "Equal", 25: "Digit9", 26: "Digit7", 27: "Minus",
+        28: "Digit8", 29: "Digit0", 30: "BracketRight", 31: "KeyO", 32: "KeyU", 33: "BracketLeft",
+        34: "KeyI", 35: "KeyP", 37: "KeyL", 38: "KeyJ", 39: "Quote", 40: "KeyK", 41: "Semicolon",
+        42: "Backslash", 43: "Comma", 44: "Slash", 45: "KeyN", 46: "KeyM", 47: "Period",
+        48: "Tab", 49: "Space", 50: "Backquote",
+        123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp",
+    ]
+
+    private static let webCodeLabels: [String: String] = [
+        "Backquote": "`", "Tab": "Tab", "Space": "Space", "Minus": "-", "Equal": "=",
+        "BracketLeft": "[", "BracketRight": "]", "Backslash": "\\", "Semicolon": ";",
+        "Quote": "'", "Comma": ",", "Period": ".", "Slash": "/",
+        "ArrowUp": "↑", "ArrowDown": "↓", "ArrowLeft": "←", "ArrowRight": "→",
+    ]
+
+    private static let legacyMap: [String: String] = [
+        "alt+backquote": "Alt+Backquote",
+        "alt+tab": "Alt+Tab",
+        "alt+bracket": "Alt+BracketRight",
+        "cmd+shift+j": "Meta+Shift+KeyJ",
+        "ctrl+period": "Control+Period",
+        "alt+shift+j": "Alt+Shift+KeyJ",
+    ]
+
+    static func encode(event: NSEvent) -> String? {
+        guard let code = keyCodeToWebCode[event.keyCode] else { return nil }
+        let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        // Require at least one non-Shift modifier so plain typing is never hijacked.
+        let hasPrimaryMod = flags.contains(.control) || flags.contains(.option) || flags.contains(.command)
+        guard hasPrimaryMod else { return nil }
+        var parts: [String] = []
+        if flags.contains(.control) { parts.append("Control") }
+        if flags.contains(.option) { parts.append("Alt") }
+        if flags.contains(.shift) { parts.append("Shift") }
+        if flags.contains(.command) { parts.append("Meta") }
+        parts.append(code)
+        return parts.joined(separator: "+")
+    }
+
+    static func displayLabel(_ raw: String) -> String {
+        if raw.isEmpty || raw == "none" { return "" }
+        let norm = legacyMap[raw] ?? raw
+        let parts = norm.split(separator: "+").map(String.init)
+        guard let code = parts.last else { return "" }
+        let mods = Set(parts.dropLast().map { $0.lowercased() })
+        var sym = ""
+        if mods.contains("control") || mods.contains("ctrl") { sym += "⌃" }
+        if mods.contains("alt") || mods.contains("option") { sym += "⌥" }
+        if mods.contains("shift") { sym += "⇧" }
+        if mods.contains("meta") || mods.contains("cmd") || mods.contains("command") { sym += "⌘" }
+        let key: String
+        if let mapped = webCodeLabels[code] {
+            key = mapped
+        } else if code.hasPrefix("Key") {
+            key = String(code.dropFirst(3))
+        } else if code.hasPrefix("Digit") {
+            key = String(code.dropFirst(5))
+        } else {
+            key = code
+        }
+        return sym + key
+    }
+}
+
+struct ShortcutRecorder: View {
+    @Binding var value: String
+    let defaultValue: String
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    private var label: String { ShortcutCodec.displayLabel(value) }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                recording ? stopRecording() : startRecording()
+            } label: {
+                Text(recording ? "Press shortcut…" : (label.isEmpty ? "Off · 点击录制" : label))
+                    .font(.system(size: 12, weight: .medium, design: recording ? .default : .monospaced))
+                    .foregroundStyle(recording ? Color.accent : (label.isEmpty ? Color.muted : Color.primary))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .frame(minWidth: 96)
+                    .background(recording ? Color.accentWash : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(recording ? Color.accent : Color.outline, lineWidth: recording ? 1.4 : 1))
+            }
+            .buttonStyle(.plain)
+            .help("点击后按下任意组合键（需含 ⌥ / ⌘ / ⌃）；按 Esc 取消")
+
+            if !label.isEmpty && !recording {
+                Button {
+                    value = "none"
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.muted)
+                }
+                .buttonStyle(.plain)
+                .help("关闭快捷键")
+            }
+
+            if value != defaultValue && !defaultValue.isEmpty && !recording {
+                Button {
+                    value = defaultValue
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.muted)
+                }
+                .buttonStyle(.plain)
+                .help("恢复默认 (\(ShortcutCodec.displayLabel(defaultValue)))")
+            }
+        }
+        .onDisappear { stopRecording() }
+    }
+
+    private func startRecording() {
+        stopRecording()
+        recording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Escape cancels recording without changing value
+            if event.keyCode == 53 {
+                stopRecording()
+                return nil
+            }
+            // Delete/Backspace clears the shortcut
+            if (event.keyCode == 51 || event.keyCode == 117)
+                && event.modifierFlags.intersection([.control, .option, .command]).isEmpty {
+                value = "none"
+                stopRecording()
+                return nil
+            }
+            if let encoded = ShortcutCodec.encode(event: event) {
+                value = encoded
+                stopRecording()
+                return nil
+            }
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        recording = false
+        if let m = monitor {
+            NSEvent.removeMonitor(m)
+            monitor = nil
         }
     }
 }
@@ -1906,16 +2071,8 @@ private struct SessionStatusGlowPreview: View {
         let showSummaryBar = boolSetting("showSummaryBar", fallback: true)
         let showElapsed = boolSetting("showElapsed", fallback: true)
         let focusHighlight = boolSetting("focusHighlight", fallback: true)
-        let shortcutKey = setting("triageShortcut", fallback: "cmd+shift+j")
-        let shortcutLabel: String = {
-            switch shortcutKey {
-            case "cmd+shift+j": return "⌘⇧J"
-            case "alt+bracket": return "⌥]"
-            case "ctrl+period": return "⌃."
-            case "alt+shift+j": return "⌥⇧J"
-            default: return ""
-            }
-        }()
+        let shortcutKey = setting("triageShortcut", fallback: "Alt+Backquote")
+        let shortcutLabel = ShortcutCodec.displayLabel(shortcutKey)
         let staleMinutes = Int(setting("staleMinutes", fallback: "15")) ?? 15
         let waitingPulse = boolSetting("waitingPulse", fallback: true)
         let tintTitle = boolSetting("tintTitle", fallback: true)
