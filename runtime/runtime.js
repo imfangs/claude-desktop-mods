@@ -34,8 +34,46 @@ function claudeDesktopMods(mods, builtAt) {
   //     [data-row-key="label:scheduled"]       but the same header markup
   //     [data-row-key="scheduled-task:<id>"]   one routine row: shows when it's done, but not
   //                                            while it runs
+  const STATUS_PATTERNS = {
+    failed: /error|fail|crash|报错|失败|错误|异常/i,
+    waiting: /await|input|answer|permission|approv|question|needs?\s*(you|input|attention)|等待|确认|输入|审批|需要/i,
+    running: /running|working|browser|thinking|generating|运行|执行|工作|处理/i,
+    unread: /unread|new\s*response|未读/i,
+  };
+
+  const dotClassState = (el) => {
+    const cls = typeof el.className === "string" ? el.className : (el.getAttribute("class") || "");
+    if (!cls) return null;
+    if (/df-tab-dot-(?:error|failed)|danger|text-red|bg-red/i.test(cls)) return "failed";
+    if (/df-tab-dot-(?:waiting|attention|needs|input)|warning|amber|orange|yellow/i.test(cls)) return "waiting";
+    if (/df-tab-dot-running|animate-(?:pulse|spin)/i.test(cls)) return "running";
+    if (/df-tab-dot-unread|accent|blue|info/i.test(cls)) return "unread";
+    return null;
+  };
+
+  const colorHueState = (el) => {
+    const bg = getComputedStyle(el).backgroundColor;
+    const match = bg && bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/);
+    if (!match) return null;
+    const [r, g, b] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const alpha = match[4] === undefined ? 1 : Number(match[4]);
+    if (alpha < 0.2) return null;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const spread = max - min;
+    if (spread < 28) return null; // neutral gray dot
+    // Red: high R, low G & B
+    if (r > 170 && g < 110 && b < 110) return "failed";
+    // Amber / orange / yellow: high R, medium-high G, low B
+    if (r > 170 && g >= 110 && b < 120) return "waiting";
+    // Blue / cyan: high B
+    if (b > 150 && b > r + 25) return "unread";
+    return null;
+  };
+
   const sidebar = {
     sections: () => [...document.querySelectorAll("[data-group-section]")],
+    rows: (root = document) => [...root.querySelectorAll('[data-row-key^="code:"]')],
     title: (section) => section.querySelector("[data-group-name]") ?? section.querySelector("h3 button > span"),
     routines: () => document.querySelector('[data-select-domain="scheduled"]'),
     isCustomGroup: (section) => Boolean(section.getAttribute("data-group-list")?.startsWith("cg-")),
@@ -46,7 +84,38 @@ function claudeDesktopMods(mods, builtAt) {
     isOpen: (section) => section.querySelector("[data-group-toggle]")?.getAttribute("aria-expanded") !== "false",
     rowList: (section) => [...section.children].find((child) => child.querySelector('[data-row-key^="code:"]')),
     nativeShowMore: (rowList) => rowList.querySelector(':scope > [data-row-key^="label:showmore:"]'),
-    isRunning: (section) => Boolean(section.querySelector('.df-tab-dot-running, [data-attention="working"]')),
+    rowState(row) {
+      if (!row) return "idle";
+      // 1. Explicit data attributes / Claude 5 running class
+      if (row.querySelector('[data-attention="failed"], [data-attention="error"], .df-tab-dot-error, .df-tab-dot-failed')) return "failed";
+      if (row.querySelector('[data-attention="needs_input"], [data-attention="waiting"], [data-attention="approval"], [data-attention="question"], .df-tab-dot-waiting, .df-tab-dot-attention, .df-tab-dot-needs-input')) return "waiting";
+      if (row.querySelector('.df-tab-dot-running, [data-attention="working"], [data-attention="running"]')) return "running";
+      if (row.querySelector('[data-attention="unread"], .df-tab-dot-unread')) return "unread";
+
+      // 2. Accessible status labels on dots/indicators (English & Chinese)
+      const indicators = row.querySelectorAll('[role="status"][aria-label], [role="img"][aria-label], .status-dot, [data-cds="Pulse"], [data-row-decoration] [aria-label], [class*="df-tab-dot"]');
+      for (const el of indicators) {
+        const label = el.getAttribute("aria-label") || el.getAttribute("title") || "";
+        if (label) {
+          for (const [state, pattern] of Object.entries(STATUS_PATTERNS)) {
+            if (pattern.test(label)) return state;
+          }
+        }
+      }
+
+      // 3. Semantic class or computed dot color fallback (for localized or unlabeled status dots)
+      for (const el of indicators) {
+        const byClass = dotClassState(el);
+        if (byClass) return byClass;
+      }
+      for (const el of indicators) {
+        const byColor = colorHueState(el);
+        if (byColor) return byColor;
+      }
+      return "idle";
+    },
+    isRunning: (section) => Boolean(section.querySelector('.df-tab-dot-running, [data-attention="working"]'))
+      || sidebar.rows(section).some((row) => sidebar.rowState(row) === "running"),
   };
 
   const safely = (mod, fn) => {
@@ -66,7 +135,12 @@ function claudeDesktopMods(mods, builtAt) {
       for (const watcher of watchers) safely(watcher.mod, watcher.callback);
     });
   });
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded", "aria-label"] });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["aria-expanded", "aria-label", "class", "data-attention", "data-selected"],
+  });
 
   const liveKey = (mod) => `cdm:${mod.id}:live-settings`;
   const liveSettings = (mod) => {
