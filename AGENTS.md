@@ -14,6 +14,8 @@
 - 扩展 `runtime/runtime.js`：缓存 mod 静态资产至 `window.__cdmAssets` 支持瘦身热重载；增加 `sidebar.rows()`、`sidebar.rowBackground(row)` 与 `sidebar.rowState(row)`。
 - 新增 `mods/session-status-glow/`（`1.2.0`）：按单条会话状态（`running` / `background` / `waiting` / `unread` / `failed`）着行级色，为运行中与后台命令提供独立动效，内置**侧边栏顶部吸顶状态胶囊汇总条 + 一键循环跳转**及**轻量耗时标尺 + 超时提醒**（持久化起始时间、hover 自动隐藏不遮挡行按钮）；提供 DevTools 排查入口 `window.__cdmStatusDebug()`。
 
+- 新增 `mods/topic-board/`（`1.0.0`）：在 Claude Desktop 左侧边栏顶部提供独立 **`Topics`** 入口（默认快捷键 `⌥T`），点击在主区展开 Bubble 风格整页 Topic 关注工作面板——上半区支持手写 Squarified Treemap（Bubble 方形面积铺满）与规整网格切换、9 种 Bubble 性质色、手动新建/编辑/调权重/删除 Topic 与实时活跃状态汇总；下半区展示所有未归类会话（搜索 + 仅活跃筛选），支持完整双向拖拽（拖入 Topic、跨 Topic 互拖、拖出回下方池）与点击快分；支持自动 / 纸上花园 / 静夜三种外观。
+
 ## 常用命令
 
 - 校验所有 Mod 与 bundle 语法：`python3 check_mods.py`
