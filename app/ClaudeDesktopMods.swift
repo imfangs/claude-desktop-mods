@@ -646,17 +646,33 @@ final class Model: ObservableObject {
         defer { pasteSnapshot.restore() }
 
         let needUnlock = !selfXssCleared && bundleText != nil
+        var stepLog = "start"
         let sent = await inDevTools("Hot-reloading mods…") { pid, devTools in
-            Automation.press(Key.p, [.maskCommand, .maskShift], to: pid)
-            guard await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30), {
-                Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
-            }) else { return false }
-            Automation.type("Show Console", to: pid)
-            try? await Task.sleep(for: .milliseconds(200))
-            Automation.press(Key.enter, to: pid)
-            guard await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30), {
-                Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid)
-            }) else { return false }
+            let initialRole = Automation.focusedRole(of: pid)
+            let initialFocused = Automation.isFocused(devTools, of: pid)
+            stepLog = "opened(focused=\(initialFocused), role=\(initialRole))"
+            // If DevTools didn't already focus the Console input, open Console via Command Menu.
+            if !(initialFocused && Automation.isInConsole(of: pid)) {
+                Automation.press(Key.p, [.maskCommand, .maskShift], to: pid)
+                let menuReady = await waitUntil(timeout: .milliseconds(2500), interval: .milliseconds(30)) {
+                    Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
+                }
+                if !menuReady {
+                    stepLog += " -> cmdMenuTimeout(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)))"
+                    return false
+                }
+                Automation.type("Show Console", to: pid)
+                try? await Task.sleep(for: .milliseconds(220))
+                Automation.press(Key.enter, to: pid)
+                let consoleReady = await waitUntil(timeout: .milliseconds(2500), interval: .milliseconds(30)) {
+                    Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid)
+                }
+                if !consoleReady {
+                    stepLog += " -> consoleTimeout(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)))"
+                    return false
+                }
+            }
+            stepLog += " -> inConsole(unlock=\(needUnlock))"
 
             if let code = bundleText {
                 let pb = NSPasteboard.general
@@ -665,11 +681,15 @@ final class Model: ObservableObject {
                     pb.clearContents()
                     pb.setString("void 0", forType: .string)
                     Automation.press(Key.v, .maskCommand, to: pid)
-                    try? await Task.sleep(for: .milliseconds(140))
-                    Automation.type("allow pasting", to: pid)
-                    try? await Task.sleep(for: .milliseconds(90))
-                    Automation.press(Key.enter, to: pid)
                     try? await Task.sleep(for: .milliseconds(160))
+                    Automation.press(Key.a, .maskCommand, to: pid)
+                    try? await Task.sleep(for: .milliseconds(40))
+                    Automation.press(Key.delete, [], to: pid)
+                    try? await Task.sleep(for: .milliseconds(60))
+                    Automation.type("allow pasting", to: pid)
+                    try? await Task.sleep(for: .milliseconds(100))
+                    Automation.press(Key.enter, to: pid)
+                    try? await Task.sleep(for: .milliseconds(180))
                     Automation.press(Key.a, .maskCommand, to: pid)
                     try? await Task.sleep(for: .milliseconds(40))
                     Automation.press(Key.delete, [], to: pid)
@@ -679,21 +699,26 @@ final class Model: ObservableObject {
                 pb.setString(code, forType: .string)
                 Automation.press(Key.v, .maskCommand, to: pid)
                 // Give CodeMirror time to ingest the pasted bundle before hitting Enter.
-                let pasteWaitMs = useFastBundle ? 260 : 750
+                let pasteWaitMs = useFastBundle ? 300 : 850
                 try? await Task.sleep(for: .milliseconds(pasteWaitMs))
                 Automation.press(Key.enter, to: pid)
-                try? await Task.sleep(for: .milliseconds(450))
+                try? await Task.sleep(for: .milliseconds(500))
+                stepLog += " -> pasted(\(code.utf8.count)B)"
             } else {
                 Automation.type("window.__cdm?.destroy()", to: pid)
                 try? await Task.sleep(for: .milliseconds(150))
                 Automation.press(Key.enter, to: pid)
                 try? await Task.sleep(for: .milliseconds(250))
+                stepLog += " -> destroyed"
             }
             return true
         }
 
         Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
-        guard sent else { return }
+        guard sent else {
+            log("Hot reload failed: \(message ?? "unknown") [\(stepLog)]")
+            return
+        }
 
         if bundleText != nil {
             selfXssCleared = true
