@@ -7,7 +7,7 @@ function activate(api) {
   const { sidebar } = api;
   const ANIMATION = api.settings.runningAnimation;
   const BG_ANIMATION = api.settings.backgroundAnimation ?? "breathe";
-  const SHORTCUT = api.settings.triageShortcut ?? "cmd+shift+j";
+  const SHORTCUT = api.settings.triageShortcut ?? "Alt+Backquote";
   const FOCUS_HIGHLIGHT = api.settings.focusHighlight !== false;
   const ROW_STYLE = api.settings.rowStyle;
   const PALETTE_KEY = api.settings.palette;
@@ -74,13 +74,44 @@ function activate(api) {
     { key: "unread", label: "未读" },
   ];
 
-  const SHORTCUT_LABELS = {
-    "cmd+shift+j": "⌘⇧J",
-    "alt+bracket": "⌥]",
-    "ctrl+period": "⌃.",
-    "alt+shift+j": "⌥⇧J",
-    none: "",
+  const CODE_LABELS = {
+    Backquote: "`", Tab: "Tab", Space: "Space", Minus: "-", Equal: "=",
+    BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";",
+    Quote: "'", Comma: ",", Period: ".", Slash: "/",
+    ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→",
   };
+
+  function parseShortcutSpec(raw) {
+    if (!raw || raw === "none") return null;
+    const legacy = {
+      "alt+backquote": "Alt+Backquote",
+      "alt+tab": "Alt+Tab",
+      "alt+bracket": "Alt+BracketRight",
+      "cmd+shift+j": "Meta+Shift+KeyJ",
+      "ctrl+period": "Control+Period",
+      "alt+shift+j": "Alt+Shift+KeyJ",
+    };
+    const norm = legacy[raw] || raw;
+    const parts = norm.split("+").map((s) => s.trim()).filter(Boolean);
+    if (!parts.length) return null;
+    const code = parts[parts.length - 1];
+    const mods = new Set(parts.slice(0, -1).map((m) => m.toLowerCase()));
+    const spec = {
+      meta: mods.has("meta") || mods.has("cmd") || mods.has("command"),
+      ctrl: mods.has("control") || mods.has("ctrl"),
+      alt: mods.has("alt") || mods.has("option"),
+      shift: mods.has("shift"),
+      code,
+    };
+    const sym = (spec.ctrl ? "⌃" : "") + (spec.alt ? "⌥" : "") + (spec.shift ? "⇧" : "") + (spec.meta ? "⌘" : "");
+    const keyLbl = CODE_LABELS[code]
+      || (code.startsWith("Key") ? code.slice(3) : (code.startsWith("Digit") ? code.slice(5) : code));
+    spec.label = sym + keyLbl;
+    return spec;
+  }
+
+  const PARSED_SHORTCUT = parseShortcutSpec(SHORTCUT);
+  const SHORTCUT_LABEL = PARSED_SHORTCUT?.label || "";
 
   const TIMED_STATES = new Set(["running", "background", "waiting"]);
 
@@ -946,7 +977,7 @@ function activate(api) {
           color: colors[effState] || colors.unread,
           badge: "返回上一条",
           title: cleanRowTitle(prevRow),
-          hint: SHORTCUT_LABELS[SHORTCUT] || "",
+          hint: SHORTCUT_LABEL,
         });
         revealRow(prevRow, effState, true);
         return { jumped: true, key: prevKey, state: effState };
@@ -985,7 +1016,7 @@ function activate(api) {
     }
 
     const meta = STATE_META[chosen.state] || { label: chosen.state, hint: "" };
-    const kbdHint = SHORTCUT_LABELS[SHORTCUT] ? `${meta.hint} · ${SHORTCUT_LABELS[SHORTCUT]}` : meta.hint;
+    const kbdHint = SHORTCUT_LABEL ? `${meta.hint} · ${SHORTCUT_LABEL}` : meta.hint;
     showToast({
       color: colors[chosen.state],
       badge: `${meta.label} · ${pickIdx + 1}/${queue.length}`,
@@ -997,36 +1028,26 @@ function activate(api) {
   }
 
   function matchShortcut(event) {
-    if (SHORTCUT === "none") return 0;
-    const code = event.code;
-    if (SHORTCUT === "cmd+shift+j") {
-      if (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey) {
-        if (code === "KeyJ") return 1;
-        if (code === "KeyK") return -1;
-      }
-    } else if (SHORTCUT === "alt+bracket") {
-      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-        if (code === "BracketRight") return 1;
-        if (code === "BracketLeft") return -1;
-      }
-    } else if (SHORTCUT === "ctrl+period") {
-      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-        if (code === "Period") return 1;
-        if (code === "Comma") return -1;
-      }
-    } else if (SHORTCUT === "alt+shift+j") {
-      if (event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey) {
-        if (code === "KeyJ") return 1;
-        if (code === "KeyK") return -1;
-      }
-    }
+    if (!PARSED_SHORTCUT) return 0;
+    const s = PARSED_SHORTCUT;
+    if (event.metaKey !== s.meta || event.ctrlKey !== s.ctrl || event.altKey !== s.alt) return 0;
+    // Exact forward match
+    if (event.code === s.code && event.shiftKey === s.shift) return 1;
+    // Natural reverse match: adding Shift when primary shortcut has no Shift
+    if (!s.shift && event.shiftKey && event.code === s.code) return -1;
+    // Paired reverse keys (e.g. ] -> [, . -> ,, J -> K)
+    const pairs = { BracketRight: "BracketLeft", Period: "Comma", KeyJ: "KeyK", ArrowRight: "ArrowLeft", ArrowDown: "ArrowUp" };
+    if (event.shiftKey === s.shift && pairs[s.code] && event.code === pairs[s.code]) return -1;
     return 0;
   }
 
   function onKeyDown(event) {
-    if (event.isComposing || event.repeat) return;
+    if (event.repeat) return;
     const dir = matchShortcut(event);
     if (!dir) return;
+    // macOS treats Option+Backquote (and some Option+letter combos) as dead keys, so allow Alt combos
+    // even when isComposing briefly flips true.
+    if (event.isComposing && !event.altKey) return;
     event.preventDefault();
     event.stopPropagation();
     triageStep(dir);
@@ -1078,7 +1099,7 @@ function activate(api) {
       nextBtn.type = "button";
       nextBtn.setAttribute("data-ssg-next-btn", "");
       nextBtn.style.setProperty("--next-color", colors[topPriority]);
-      const kbd = SHORTCUT_LABELS[SHORTCUT];
+      const kbd = SHORTCUT_LABEL;
       nextBtn.title = `按优先级（报错→待输入→未读→运行中→后台）切到下一条${kbd ? ` (${kbd})` : ""}`;
       nextBtn.textContent = kbd ? `⚡ 下一条 ${kbd}` : "⚡ 下一条";
       nextBtn.addEventListener("click", () => triageStep(1));

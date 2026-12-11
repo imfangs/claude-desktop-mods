@@ -1,7 +1,7 @@
 {
   "id": "session-status-glow",
   "name": "Session Status Glow",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread → running → background) with reading-anchor float highlight, sticky summary bar, timers, and animations.",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },
@@ -41,17 +41,10 @@
     },
     {
       "key": "triageShortcut",
-      "type": "choice",
+      "type": "shortcut",
       "label": "Next inbox session shortcut",
-      "description": "Cycles through active sessions in order: Failed → Waiting → Unread → Running → Background, and scrolls & highlights where to start reading.",
-      "options": [
-        { "value": "cmd+shift+j", "label": "⌘⇧J / ⌘⇧K (推荐 · 零冲突)" },
-        { "value": "alt+bracket", "label": "⌥] / ⌥[ (单手快捷)" },
-        { "value": "ctrl+period", "label": "⌃. / ⌃," },
-        { "value": "alt+shift+j", "label": "⌥⇧J / ⌥⇧K" },
-        { "value": "none", "label": "Off (仅用顶部按钮)" }
-      ],
-      "default": "cmd+shift+j"
+      "description": "Click to record any key combo (cycles Failed → Waiting → Unread → Running → Background; add ⇧ to go back).",
+      "default": "Alt+Backquote"
     },
     {
       "key": "focusHighlight",
