@@ -1429,11 +1429,46 @@ function activate(api) {
   window.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("resize", onResize);
 
+  function importBoard(data, { openAfter = false } = {}) {
+    if (!data || typeof data !== "object") return { ok: false, error: "invalid payload" };
+    if (Array.isArray(data.topics)) {
+      board.topics = data.topics
+        .filter((t) => t && typeof t.id === "string" && typeof t.name === "string" && t.name.trim())
+        .map((t) => ({
+          id: t.id,
+          name: t.name.trim(),
+          note: typeof t.note === "string" ? t.note.trim() : "",
+          nature: NATURE_MAP.has(t.nature) ? t.nature : "work",
+          weight: Math.max(1, Math.min(10, Number(t.weight) || 3)),
+          createdAt: Number(t.createdAt) || Date.now(),
+        }));
+    }
+    if (data.assignments && typeof data.assignments === "object") {
+      board.assignments = { ...data.assignments };
+    }
+    if (data.titles && typeof data.titles === "object") {
+      board.titles = { ...board.titles, ...data.titles };
+    }
+    if (data.layout === "bubble" || data.layout === "grid") board.layout = data.layout;
+    if (["auto", "herbarium", "night"].includes(data.appearance)) board.appearance = data.appearance;
+    persist();
+    updateEntry();
+    if (openAfter) openBoard();
+    else if (isOpen) renderBoard(true);
+    return {
+      ok: true,
+      topicCount: board.topics.length,
+      assignedCount: Object.keys(board.assignments).length,
+    };
+  }
+
   // Diagnostic / verification hook for DevTools & dev_loop.py
   window.__cdmTopicBoard = {
     open: openBoard,
     close: closeBoard,
     toggle: toggleBoard,
+    importBoard,
+    exportBoard: () => JSON.parse(JSON.stringify(board)),
     state: () => ({
       isOpen,
       entryMounted: Boolean(entryEl && entryEl.isConnected),
