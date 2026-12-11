@@ -10,12 +10,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODS = os.path.join(HERE, "mods")
 SETTINGS = os.path.join(HERE, "settings.json")
 BUNDLE = os.path.join(HERE, "dist", "cdm.js")
+HOT_BUNDLE = os.path.join(HERE, "dist", "cdm-hot.js")
 SNIPPET_NAME = "cdm"
 # Snippets earlier versions installed, removed so they don't run alongside the bundle.
 OLD_SNIPPET_NAMES = ["claude-colors"]
@@ -89,10 +91,30 @@ def save_settings(settings):
         f.write("\n")
 
 
-def bundle_mod(folder, manifest, user_settings):
+def format_asset_js(content, reuse_large=False):
+    """Break huge single-line JSON maps (like icons.json) into one entry per line so
+    pasting into DevTools Console never stalls CodeMirror, or pass null to reuse cached assets."""
+    if reuse_large and len(content) > 32_768:
+        return "null"
+    if len(content) > 32_768 and "\n" not in content:
+        try:
+            parsed = json.loads(content)
+            if isinstance(parsed, dict):
+                lines = [f"{json.dumps(k, ensure_ascii=False)}:{json.dumps(v, separators=(',', ':'), ensure_ascii=False)}"
+                         for k, v in parsed.items()]
+                return "{\n" + ",\n".join(lines) + "\n}"
+        except ValueError:
+            pass
+    return content
+
+
+def bundle_mod(folder, manifest, user_settings, reuse_large_assets=False):
     defaults = {spec["key"]: spec.get("default") for spec in manifest.get("settings", [])}
     assets = {name: read_text(os.path.join(folder, path)) for name, path in manifest.get("assets", {}).items()}
-    assets_js = ", ".join(f"{json.dumps(name)}: {content}" for name, content in assets.items())
+    assets_js = ", ".join(
+        f"{json.dumps(name)}: {format_asset_js(content, reuse_large=reuse_large_assets)}"
+        for name, content in assets.items()
+    )
     # main.js defines activate(api); the wrapper hands that function to the runtime.
     return f"""{{
     id: {json.dumps(manifest["id"])},
@@ -106,12 +128,14 @@ return activate;
   }}"""
 
 
-def build_bundle():
+def build_bundle(reuse_large_assets=False, output_path=None):
     installed = load_settings()["mods"]
     enabled = [(folder, manifest) for folder, manifest in load_mods()
                if installed.get(manifest["id"], {}).get("enabled")]
     bundled = ",\n  ".join(
-        bundle_mod(folder, manifest, installed[manifest["id"]].get("settings", {})) for folder, manifest in enabled
+        bundle_mod(folder, manifest, installed[manifest["id"]].get("settings", {}),
+                   reuse_large_assets=reuse_large_assets)
+        for folder, manifest in enabled
     )
     bundle = f"""// Claude Desktop Mods: run in the DevTools of the Claude desktop app's claude.ai page.
 // Mods: {", ".join(f'{m["id"]}@{m["version"]}' for _, m in enabled) or "none"}
@@ -119,8 +143,9 @@ def build_bundle():
   {bundled}
 ], {int(time.time() * 1000)});
 """
-    os.makedirs(os.path.dirname(BUNDLE), exist_ok=True)
-    with open(BUNDLE, "w") as f:
+    target = output_path or (HOT_BUNDLE if reuse_large_assets else BUNDLE)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "w") as f:
         f.write(bundle)
     return bundle, [manifest["id"] for _, manifest in enabled]
 
@@ -166,13 +191,33 @@ def install_snippet(data, bundle):
     snippets.append({"name": SNIPPET_NAME, "content": bundle})
     preferences["script-snippets"] = json.dumps(snippets, separators=(",", ":"), ensure_ascii=False)
     preferences.setdefault("script-snippets-last-identifier", "1")
+    # Allow hot-reload paste into DevTools Console without self-XSS warning blocks.
+    preferences["disable-self-xss-warning"] = "true"
     # In its own window, DevTools can be closed without closing Claude's window.
     preferences["currentDockState"] = json.dumps("undocked")
 
 
 def main():
+    args = set(sys.argv[1:])
+    if "--bundle-only" in args or "--hot-bundle" in args:
+        reuse = "--hot-bundle" in args
+        bundle, enabled = build_bundle(reuse_large_assets=reuse)
+        print(f"Bundled {len(enabled)} mod(s): {', '.join(enabled) or 'none'} ({len(bundle) // 1024} KB).")
+        return
+
     bundle, enabled = build_bundle()
     print(f"Bundled {len(enabled)} mod(s): {', '.join(enabled) or 'none'} ({len(bundle) // 1024} KB).")
+
+    if "--write-only" in args:
+        if claude_is_running():
+            sys.exit("Claude is running; skipping --write-only.")
+        remember_developer_mode()
+        update_json(DEVELOPER_SETTINGS, lambda data: data.update(allowDevTools=True))
+        if os.path.exists(PREFERENCES) and not os.path.exists(PREFERENCES + ".cdm-backup"):
+            shutil.copy(PREFERENCES, PREFERENCES + ".cdm-backup")
+        update_json(PREFERENCES, lambda data: install_snippet(data, bundle))
+        print("Saved updated mods snippet for next Claude launch.")
+        return
 
     # Claude rewrites its preferences when it quits, so they can only change while it's closed.
     if claude_is_running():
