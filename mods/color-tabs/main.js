@@ -221,8 +221,13 @@ function activate(api) {
     [data-ct-section] [data-row-main-button] { color: var(--ct-soft-text) !important; font-weight: 400 !important; }
     [data-ct-section] [data-row][data-selected] [data-row-main-button],
     [data-ct-section] [data-row-main-button]:hover { color: var(--ct-text) !important; }
-    /* Pure CSS, so rows the app adds while unfolding a block are hidden before they're painted. */
-    [data-ct-section]:not([data-ct-expanded]) [data-ct-rows] > :nth-child(n + ${VISIBLE_ROWS + 1}):not([data-ct-more]) {
+    [data-ct-section] [data-row][data-selected="focused"] [data-row-main-button] { font-weight: 600 !important; }
+    [data-ct-section]:has([data-row][data-selected="focused"]) {
+      box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--ct-accent) 44%, transparent);
+    }
+    /* Pure CSS, so rows the app adds while unfolding a block are hidden before they're painted,
+       while keeping the currently viewed session visible even past VISIBLE_ROWS. */
+    [data-ct-section]:not([data-ct-expanded]) [data-ct-rows] > :nth-child(n + ${VISIBLE_ROWS + 1}):not([data-ct-more]):not([data-selected]):not(:has([data-selected])) {
       display: none !important;
     }
 

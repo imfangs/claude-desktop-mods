@@ -13,6 +13,11 @@ function activate(api) {
   const ROW_STYLE = api.settings.rowStyle;
   const PALETTE_KEY = api.settings.palette;
   const INTENSITY_KEY = api.settings.intensity;
+  const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+  const RAW_CUR_COLOR = String(api.settings.currentSessionColor ?? "").trim();
+  const CUR_INTENSITY_KEY = api.settings.currentSessionIntensity ?? "soft";
+  const RAW_BG_COLOR = String(api.settings.backgroundColor ?? "").trim();
+  const BG_INTENSITY_KEY = api.settings.backgroundIntensity ?? "soft";
   const SHOW_SUMMARY = api.settings.showSummaryBar !== false;
   const SHOW_ELAPSED = api.settings.showElapsed !== false;
   const STALE_MINUTES = Number(api.settings.staleMinutes ?? 15);
@@ -22,7 +27,7 @@ function activate(api) {
   const PALETTES = {
     traffic: {
       running: "#38BDF8",
-      background: "#A855F7",
+      background: "#9E8FB8",
       waiting: "#F59E0B",
       unread: "#22C55E",
       failed: "#EF4444",
@@ -51,10 +56,58 @@ function activate(api) {
   };
 
   const INTENSITIES = {
-    subtle: { bg: 8, bgSelected: 16, bgBreathe: 18, border: 26, glow: 20, shimmer: 20, text: 22 },
-    medium: { bg: 13, bgSelected: 22, bgBreathe: 28, border: 38, glow: 34, shimmer: 30, text: 32 },
-    vivid: { bg: 20, bgSelected: 30, bgBreathe: 38, border: 55, glow: 48, shimmer: 42, text: 44 },
+    subtle: { bg: 10, bgSelected: 18, bgBreathe: 20, border: 28, glow: 22, shimmer: 22, text: 22, barAlpha: 100 },
+    medium: { bg: 16, bgSelected: 24, bgBreathe: 30, border: 40, glow: 36, shimmer: 32, text: 32, barAlpha: 100 },
+    vivid: { bg: 22, bgSelected: 32, bgBreathe: 40, border: 56, glow: 48, shimmer: 44, text: 44, barAlpha: 100 },
   };
+
+  const CUR_INTENSITIES = {
+    subtle: {
+      bg: 7, gradStart: 9, gradEnd: 3, bgLight: 6, hover: 11, hoverLight: 9,
+      activeBg: 10, activeHover: 14, openBg: 4,
+      barW: 2.5, barAlpha: 60, ring: 22, ringLight: 24, ringW: 1, openRing: 16,
+      shadow: 0, shadowLight: 0,
+      solidBadge: false, badgeBg: 16, badgeBorder: 28, badgeTextMix: 68, badgeAlpha: 16,
+    },
+    soft: {
+      bg: 11, gradStart: 14, gradEnd: 6, bgLight: 9, hover: 16, hoverLight: 13,
+      activeBg: 14, activeHover: 19, openBg: 6,
+      barW: 3, barAlpha: 78, ring: 34, ringLight: 36, ringW: 1, openRing: 22,
+      shadow: 14, shadowLight: 10,
+      solidBadge: false, badgeBg: 20, badgeBorder: 36, badgeTextMix: 78, badgeAlpha: 20,
+    },
+    medium: {
+      bg: 17, gradStart: 21, gradEnd: 10, bgLight: 14, hover: 23, hoverLight: 19,
+      activeBg: 20, activeHover: 26, openBg: 9,
+      barW: 3.5, barAlpha: 90, ring: 50, ringLight: 48, ringW: 1.25, openRing: 30,
+      shadow: 24, shadowLight: 18,
+      solidBadge: true, badgeBg: 86, badgeBorder: 0, badgeTextMix: 0, badgeAlpha: 86,
+    },
+    vivid: {
+      bg: 25, gradStart: 30, gradEnd: 14, bgLight: 20, hover: 32, hoverLight: 26,
+      activeBg: 28, activeHover: 35, openBg: 13,
+      barW: 4, barAlpha: 100, ring: 68, ringLight: 62, ringW: 1.5, openRing: 40,
+      shadow: 36, shadowLight: 28,
+      solidBadge: true, badgeBg: 100, badgeBorder: 0, badgeTextMix: 0, badgeAlpha: 100,
+    },
+  };
+
+  const BG_INTENSITIES = {
+    subtle: { bg: 5, bgSelected: 9, bgBreathe: 10, border: 16, glow: 10, shimmer: 14, text: 14, barAlpha: 48 },
+    soft: { bg: 8, bgSelected: 13, bgBreathe: 15, border: 24, glow: 16, shimmer: 20, text: 20, barAlpha: 66 },
+  };
+
+  function isLightHex(hex) {
+    const clean = String(hex || "").replace(/^#/, "");
+    if (clean.length !== 6) return false;
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.62;
+  }
+
+  const CUR_ACCENT = HEX_COLOR_RE.test(RAW_CUR_COLOR) ? RAW_CUR_COLOR : "#8D96A5";
+  const curLevel = CUR_INTENSITIES[CUR_INTENSITY_KEY] ?? CUR_INTENSITIES.soft;
 
   // Priority order for inbox triage:
   // 1) failed, 2) waiting, 3) unread, 4) running, 5) background
@@ -157,8 +210,25 @@ function activate(api) {
 
   const TIMED_STATES = new Set(["running", "background", "waiting"]);
 
-  const colors = PALETTES[PALETTE_KEY] ?? PALETTES.traffic;
+  const colors = { ...(PALETTES[PALETTE_KEY] ?? PALETTES.traffic) };
+  if (HEX_COLOR_RE.test(RAW_BG_COLOR)) colors.background = RAW_BG_COLOR;
   const level = INTENSITIES[INTENSITY_KEY] ?? INTENSITIES.medium;
+  const bgLevel = BG_INTENSITIES[BG_INTENSITY_KEY] ?? level;
+
+  const publishedTheme = {
+    colors: { ...colors, idle: "#94A3B8" },
+    staleMinutes: Number.isFinite(STALE_MINUTES) ? STALE_MINUTES : 15,
+    curAccent: CUR_ACCENT,
+    curLevel: { ...curLevel },
+    curIsLight: isLightHex(CUR_ACCENT),
+    bgLevel: { ...bgLevel },
+    bgIntensityKey: BG_INTENSITY_KEY,
+  };
+  window.__cdmSsgTheme = publishedTheme;
+  window.dispatchEvent(new CustomEvent("cdm:ssg-theme-changed", { detail: publishedTheme }));
+  api.onCleanup(() => {
+    if (window.__cdmSsgTheme === publishedTheme) delete window.__cdmSsgTheme;
+  });
 
   const ORBIT_DASH = 56;
   const ORBIT_SPEED = 165; // px per second
@@ -217,20 +287,23 @@ function activate(api) {
       }`,
   };
 
-  function animCss(stateName, kind, slow) {
+  function animCss(stateName, kind, slow, animLevel = level) {
     const sel = `[data-ssg-state="${stateName}"]`;
+    const isBg = stateName === "background";
     const durPulse = slow ? "2.8s" : "2.0s";
     const durShimmer = slow ? "2.8s" : "2.1s";
     const durBreathe = slow ? "3.2s" : "2.4s";
     const durBar = slow ? "2.2s" : "1.5s";
+    const pulseKf = isBg ? "ssg-bg-pulse" : "ssg-pulse";
+    const breatheKf = isBg ? "ssg-bg-breathe" : "ssg-breathe";
     switch (kind) {
       case "pulse":
         return `
           @media (prefers-reduced-motion: no-preference) {
-            ${sel} { animation: ssg-pulse ${durPulse} ease-in-out infinite; }
+            ${sel} { animation: ${pulseKf} ${durPulse} ease-in-out infinite; }
           }
           @media (prefers-reduced-motion: reduce) {
-            ${sel} { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ssg-color) 70%, transparent); }
+            ${sel} { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ssg-color) ${Math.min(70, Math.round(animLevel.border * 1.4))}%, transparent); }
           }`;
       case "shimmer":
         return `
@@ -238,7 +311,7 @@ function activate(api) {
             background-image: linear-gradient(
               105deg,
               transparent 32%,
-              color-mix(in srgb, var(--ssg-color) ${level.shimmer}%, transparent) 50%,
+              color-mix(in srgb, var(--ssg-color) ${animLevel.shimmer}%, transparent) 50%,
               transparent 68%
             ) !important;
             background-size: 240% 100% !important;
@@ -248,20 +321,20 @@ function activate(api) {
             ${sel} { animation: ssg-shimmer ${durShimmer} linear infinite; }
           }
           @media (prefers-reduced-motion: reduce) {
-            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent) !important; }
+            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${animLevel.bgBreathe}%, transparent) !important; }
           }`;
       case "breathe":
         return `
           @media (prefers-reduced-motion: no-preference) {
-            ${sel} { animation: ssg-breathe ${durBreathe} ease-in-out infinite; }
+            ${sel} { animation: ${breatheKf} ${durBreathe} ease-in-out infinite; }
           }
           @media (prefers-reduced-motion: reduce) {
-            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent) !important; }
+            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${animLevel.bgBreathe}%, transparent) !important; }
           }`;
       case "bar":
         return `
           ${sel} {
-            background-image: linear-gradient(90deg, transparent, var(--ssg-color), transparent) !important;
+            background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ssg-color) ${animLevel.barAlpha}%, transparent), transparent) !important;
             background-size: 42% 2px !important;
             background-position: -70% 100% !important;
             background-repeat: no-repeat !important;
@@ -271,7 +344,7 @@ function activate(api) {
           }
           @media (prefers-reduced-motion: reduce) {
             ${sel} {
-              background-image: linear-gradient(var(--ssg-color), var(--ssg-color)) !important;
+              background-image: linear-gradient(color-mix(in srgb, var(--ssg-color) ${animLevel.barAlpha}%, transparent), color-mix(in srgb, var(--ssg-color) ${animLevel.barAlpha}%, transparent)) !important;
               background-size: 100% 2px !important;
               background-position: 0 100% !important;
             }
@@ -286,6 +359,55 @@ function activate(api) {
         return "";
     }
   }
+
+  const BG_BAR_COLOR = `color-mix(in srgb, var(--ssg-color) ${bgLevel.barAlpha}%, transparent)`;
+  const BG_ROW_STYLE_CSS = BG_INTENSITY_KEY === "follow" ? "" : (() => {
+    const bgTitle = TINT_TITLE
+      ? `
+        [data-row-key][data-ssg-state="background"] [data-row-main-button],
+        [data-row-key] [data-ssg-state="background"] [data-row-main-button] {
+          color: color-mix(in oklab, var(--ssg-color) ${bgLevel.text}%, currentColor) !important;
+        }`
+      : "";
+    if (ROW_STYLE === "tint") {
+      return `
+        [data-ssg-state="background"] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bg}%, transparent) !important;
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.border * 0.55)}%, transparent);
+        }
+        [data-ssg-state="background"][data-selected] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bgSelected}%, transparent) !important;
+        }${bgTitle}`;
+    }
+    if (ROW_STYLE === "bar") {
+      return `
+        [data-ssg-state="background"] {
+          box-shadow: inset 3px 0 0 0 ${BG_BAR_COLOR};
+        }
+        [data-ssg-state="background"]:hover, [data-ssg-state="background"][data-selected] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bg}%, transparent) !important;
+        }${bgTitle}`;
+    }
+    if (ROW_STYLE === "outline") {
+      return `
+        [data-ssg-state="background"] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.bg * 0.5)}%, transparent) !important;
+          box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--ssg-color) ${bgLevel.border}%, transparent);
+        }
+        [data-ssg-state="background"][data-selected] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bgSelected}%, transparent) !important;
+        }${bgTitle}`;
+    }
+    return `
+      [data-ssg-state="background"] {
+        background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bg}%, transparent) !important;
+        box-shadow: inset 3px 0 0 0 ${BG_BAR_COLOR},
+                    inset 0 0 0 1px color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.border * 0.6)}%, transparent);
+      }
+      [data-ssg-state="background"][data-selected] {
+        background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bgSelected}%, transparent) !important;
+      }${bgTitle}`;
+  })();
 
   const WAITING_CSS = WAITING_PULSE
     ? `
@@ -326,6 +448,12 @@ function activate(api) {
                     0 0 10px color-mix(in srgb, var(--ssg-color) ${level.glow}%, transparent);
       }
     }
+    @keyframes ssg-bg-pulse {
+      50% {
+        box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--ssg-color) ${Math.min(80, Math.round(bgLevel.border * 1.6))}%, transparent),
+                    0 0 8px color-mix(in srgb, var(--ssg-color) ${bgLevel.glow}%, transparent);
+      }
+    }
     @keyframes ssg-shimmer {
       from { background-position: 160% 0; }
       to { background-position: -60% 0; }
@@ -335,6 +463,14 @@ function activate(api) {
         background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent);
         box-shadow: inset 3px 0 0 0 var(--ssg-color),
                     0 0 8px color-mix(in srgb, var(--ssg-color) ${Math.round(level.glow * 0.75)}%, transparent);
+      }
+    }
+    @keyframes ssg-bg-breathe {
+      50% {
+        background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bgBreathe}%, transparent);
+        box-shadow: inset 3px 0 0 0 ${BG_BAR_COLOR},
+                    inset 0 0 0 1px color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.border * 0.75)}%, transparent),
+                    0 0 6px color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.glow * 0.7)}%, transparent);
       }
     }
     @keyframes ssg-bar {
@@ -489,30 +625,50 @@ function activate(api) {
       border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
     }
 
-    /* Right-side compact meta container (elapsed timer + background breathing dot). */
+    /* Right-side compact meta container (current-viewing badge + elapsed timer + background breathing dot). */
     [data-ssg-meta] {
       position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
-      display: inline-flex; align-items: center; gap: 5px;
+      display: inline-flex; align-items: center; gap: 4px;
       pointer-events: none; z-index: 3;
       transition: opacity 140ms ease;
     }
     /* When the row has Claude's native right-side status dot ([data-row-decoration]), sit cleanly to its left. */
     [data-ssg-state="running"] > [data-ssg-meta],
     [data-ssg-state="waiting"] > [data-ssg-meta],
-    [data-ssg-state]:has([data-row-decoration]) > [data-ssg-meta] {
+    [data-ssg-has-meta="1"]:has([data-row-decoration]) > [data-ssg-meta] {
       right: 30px;
     }
-    /* Reserve room on the main title button so long titles ellipsize cleanly before the timer chip. */
+    /* Reserve room on the main title button so long titles ellipsize cleanly before badges/timers. */
     [data-ssg-has-meta="1"] [data-row-main-button] {
       padding-right: 52px !important;
     }
     [data-ssg-has-meta="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
       padding-right: 72px !important;
     }
-    /* Hide meta on row hover so native more-options/archive controls stay unobstructed. */
-    [data-ssg-state]:hover > [data-ssg-meta],
-    [data-ssg-state]:focus-within > [data-ssg-meta] {
+    [data-ssg-has-meta="1"][data-ssg-has-cur="1"][data-ssg-state] [data-row-main-button] {
+      padding-right: 84px !important;
+    }
+    [data-ssg-has-meta="1"][data-ssg-has-cur="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
+      padding-right: 106px !important;
+    }
+    /* Hide meta on row hover / menu open (not on clicking the row itself) so native controls stay unobstructed. */
+    [data-ssg-has-meta="1"]:hover > [data-ssg-meta],
+    [data-ssg-has-meta="1"][data-menu-open="true"] > [data-ssg-meta],
+    [data-ssg-has-meta="1"][data-context-menu-open="true"] > [data-ssg-meta],
+    [data-ssg-has-meta="1"]:has([data-row-controls]:focus-within) > [data-ssg-meta] {
       opacity: 0;
+    }
+    [data-ssg-cur] {
+      font: 700 9.5px/1.2 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+      padding: 1.5px 5px; border-radius: 4.5px;
+      letter-spacing: 0.01em; white-space: nowrap; flex-shrink: 0;
+      ${curLevel.solidBadge
+        ? `color: ${isLightHex(CUR_ACCENT) ? "#18181B" : "#FFFFFF"};
+      background: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.badgeAlpha}%, transparent);
+      box-shadow: 0 1px 4px color-mix(in srgb, ${CUR_ACCENT} ${Math.round(curLevel.shadow * 1.1)}%, rgba(0, 0, 0, 0.2));`
+        : `color: color-mix(in oklab, ${CUR_ACCENT} ${curLevel.badgeTextMix}%, currentColor);
+      background: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.badgeBg}%, transparent);
+      border: 1px solid color-mix(in srgb, ${CUR_ACCENT} ${curLevel.badgeBorder}%, transparent);`}
     }
     [data-ssg-bg-dot] {
       width: 6px; height: 6px; border-radius: 50%;
@@ -583,6 +739,179 @@ function activate(api) {
         animation: ssg-bg-dot 1.8s ease-in-out infinite;
       }
     }
+    [data-ssg-pill][data-ssg-pop-open="1"],
+    [data-ssg-next-btn][data-ssg-pop-open="1"] {
+      background: color-mix(in srgb, var(--pill-color) 28%, transparent);
+      border-color: color-mix(in srgb, var(--pill-color) 62%, transparent);
+    }
+
+    /* Hover popover for summary bar pills & Next button */
+    @keyframes ssg-pop-in {
+      from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    [data-ssg-popover] {
+      position: fixed; z-index: 2147483645;
+      width: min(344px, calc(100vw - 24px));
+      display: flex; flex-direction: column;
+      border-radius: 12px; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", system-ui, sans-serif;
+      color: var(--ssg-pop-fg, #F2F0E9);
+      background: var(--ssg-pop-bg, rgba(30, 30, 28, 0.96));
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1px solid color-mix(in srgb, var(--pop-color, #38BDF8) 32%, var(--ssg-pop-border, rgba(255, 255, 255, 0.12)));
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      animation: ssg-pop-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    [data-ssg-popover][data-theme="light"] {
+      --ssg-pop-fg: #1E1D1A;
+      --ssg-pop-bg: rgba(250, 249, 246, 0.97);
+      --ssg-pop-border: rgba(30, 29, 26, 0.12);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+    }
+    .ssg-pop-head {
+      display: flex; align-items: center; gap: 7px;
+      padding: 9px 11px 8px;
+      border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+      background: color-mix(in srgb, var(--pop-color, #38BDF8) 9%, transparent);
+    }
+    .ssg-pop-head-dot {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+      background: var(--pop-color, #38BDF8);
+      box-shadow: 0 0 8px color-mix(in srgb, var(--pop-color, #38BDF8) 75%, transparent);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ssg-popover][data-mode="running"] .ssg-pop-head-dot,
+      [data-ssg-popover][data-mode="background"] .ssg-pop-head-dot {
+        animation: ssg-bg-dot 1.8s ease-in-out infinite;
+      }
+    }
+    .ssg-pop-head-title {
+      font-size: 12px; font-weight: 600; letter-spacing: -0.01em;
+      color: color-mix(in oklab, var(--pop-color, #38BDF8) 72%, currentColor);
+    }
+    .ssg-pop-head-meta {
+      margin-left: auto;
+      font-size: 10.5px; opacity: 0.66;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ssg-pop-list {
+      display: flex; flex-direction: column; gap: 2px;
+      padding: 6px;
+      max-height: min(340px, calc(100vh - 150px));
+      overflow-y: auto; overscroll-behavior: contain;
+    }
+    .ssg-pop-item {
+      all: unset; box-sizing: border-box; cursor: pointer;
+      display: flex; align-items: flex-start; gap: 8px;
+      width: 100%; padding: 7px 8px; border-radius: 8px;
+      text-align: left; color: inherit;
+      border: 1px solid transparent;
+      transition: background-color 110ms ease, border-color 110ms ease;
+    }
+    .ssg-pop-item:hover {
+      background: color-mix(in srgb, var(--item-color, #38BDF8) 14%, transparent);
+      border-color: color-mix(in srgb, var(--item-color, #38BDF8) 32%, transparent);
+    }
+    .ssg-pop-item[data-selected="1"] {
+      background: color-mix(in srgb, var(--item-color, #38BDF8) 11%, transparent);
+      border-color: color-mix(in srgb, var(--item-color, #38BDF8) 28%, transparent);
+    }
+    .ssg-pop-item-dot {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+      margin-top: 5px;
+      background: var(--item-color, #38BDF8);
+      box-shadow: 0 0 6px color-mix(in srgb, var(--item-color, #38BDF8) 55%, transparent);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .ssg-pop-item[data-state="running"] .ssg-pop-item-dot,
+      .ssg-pop-item[data-state="background"] .ssg-pop-item-dot {
+        animation: ssg-bg-dot 1.8s ease-in-out infinite;
+      }
+    }
+    .ssg-pop-item-body {
+      flex: 1; min-width: 0;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .ssg-pop-item-top {
+      display: flex; align-items: center; gap: 6px; min-width: 0;
+    }
+    .ssg-pop-item-title {
+      flex: 1; min-width: 0;
+      font-size: 12.5px; line-height: 1.3; font-weight: 500;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ssg-pop-item[data-selected="1"] .ssg-pop-item-title { font-weight: 600; }
+    .ssg-pop-item-time {
+      flex-shrink: 0;
+      font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 5px; border-radius: 5px;
+      color: color-mix(in oklab, var(--item-color, #38BDF8) 80%, currentColor);
+      background: color-mix(in srgb, var(--item-color, #38BDF8) 15%, transparent);
+      border: 1px solid color-mix(in srgb, var(--item-color, #38BDF8) 24%, transparent);
+    }
+    .ssg-pop-item-time[data-stale="1"] {
+      color: #F59E0B;
+      background: color-mix(in srgb, #F59E0B 20%, transparent);
+      border-color: color-mix(in srgb, #F59E0B 50%, transparent);
+    }
+    .ssg-pop-item-meta {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0;
+    }
+    .ssg-pop-proj {
+      display: inline-flex; align-items: center; gap: 4px;
+      max-width: 170px;
+      padding: 1.5px 6px; border-radius: 5px;
+      font-size: 10.5px; line-height: 1.35; font-weight: 500;
+      color: color-mix(in oklab, var(--proj-color, #94A3B8) 86%, currentColor);
+      background: color-mix(in srgb, var(--proj-color, #94A3B8) 16%, transparent);
+      border: 1px solid color-mix(in srgb, var(--proj-color, #94A3B8) 32%, transparent);
+    }
+    .ssg-pop-proj-dot {
+      width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
+      background: var(--proj-color, #94A3B8);
+    }
+    .ssg-pop-proj-txt {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .ssg-pop-tag {
+      display: inline-flex; align-items: center;
+      max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      padding: 1.5px 5.5px; border-radius: 5px;
+      font-size: 10px; line-height: 1.35; font-weight: 500;
+      opacity: 0.78;
+      background: color-mix(in srgb, currentColor 8%, transparent);
+      border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+    }
+    .ssg-pop-tag-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 9.5px;
+    }
+    .ssg-pop-tag-state {
+      opacity: 1;
+      color: color-mix(in oklab, var(--item-color, #38BDF8) 84%, currentColor);
+      background: color-mix(in srgb, var(--item-color, #38BDF8) 14%, transparent);
+      border-color: color-mix(in srgb, var(--item-color, #38BDF8) 30%, transparent);
+    }
+    .ssg-pop-tag-next {
+      opacity: 1; font-weight: 600;
+      color: color-mix(in oklab, var(--item-color, #F59E0B) 88%, currentColor);
+      background: color-mix(in srgb, var(--item-color, #F59E0B) 22%, transparent);
+      border-color: color-mix(in srgb, var(--item-color, #F59E0B) 46%, transparent);
+    }
+    .ssg-pop-empty {
+      padding: 16px 10px; text-align: center;
+      font-size: 11.5px; opacity: 0.6;
+    }
+    .ssg-pop-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 11px 7px;
+      font-size: 10px; opacity: 0.58;
+      border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+    }
 
     [data-ssg-sparks] {
       position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none;
@@ -595,9 +924,42 @@ function activate(api) {
 
     ${ROW_STYLE_CSS[ROW_STYLE] ?? ROW_STYLE_CSS["tint-bar"]}
     ${TITLE_TINT_CSS}
-    ${animCss("running", ANIMATION, false)}
-    ${animCss("background", BG_ANIMATION, true)}
+    ${BG_ROW_STYLE_CSS}
+    ${animCss("running", ANIMATION, false, level)}
+    ${animCss("background", BG_ANIMATION, true, bgLevel)}
     ${WAITING_CSS}
+
+    /* Orthogonal focus framing for the currently viewed conversation (placed after ROW_STYLE_CSS/TITLE_TINT_CSS so it wins cleanly) */
+    [data-ssg-has-cur="1"]:not([data-ssg-state]),
+    [data-row-key^="code:"] [data-row][data-selected="focused"]:not([data-ssg-state]) {
+      position: relative;
+      border-radius: var(--df-radius-pill, 8px);
+      background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.bg}%, transparent) !important;
+      background-image: linear-gradient(
+        95deg,
+        color-mix(in srgb, ${CUR_ACCENT} ${curLevel.gradStart}%, transparent) 0%,
+        color-mix(in srgb, ${CUR_ACCENT} ${curLevel.gradEnd}%, transparent) 100%
+      ) !important;
+      box-shadow: inset ${curLevel.barW}px 0 0 0 color-mix(in srgb, ${CUR_ACCENT} ${curLevel.barAlpha}%, transparent),
+                  inset 0 0 0 ${curLevel.ringW}px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.ring}%, transparent)${curLevel.shadow > 0 ? `,
+                  0 2px 10px -2px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.shadow}%, rgba(0, 0, 0, 0.22))` : ""} !important;
+    }
+    [data-row-key^="code:"] [data-row][data-selected="open"]:not([data-ssg-state]):not([data-ssg-has-cur="1"]) {
+      background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.openBg}%, transparent) !important;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.openRing}%, transparent);
+    }
+    [data-ssg-has-cur="1"] [data-row-main-button],
+    [data-row-key^="code:"] [data-row][data-selected="focused"] [data-row-main-button] {
+      font-weight: 650 !important;
+      color: var(--cds-text-primary, currentColor) !important;
+    }
+    [data-ssg-state][data-ssg-has-cur="1"],
+    [data-ssg-state][data-selected="focused"] {
+      background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.activeBg}%, color-mix(in srgb, var(--ssg-color) 12%, transparent)) !important;
+      box-shadow: inset ${curLevel.barW}px 0 0 0 color-mix(in srgb, ${CUR_ACCENT} ${curLevel.barAlpha}%, transparent),
+                  inset 0 0 0 ${curLevel.ringW}px color-mix(in srgb, ${CUR_ACCENT} ${Math.min(82, curLevel.ring + 6)}%, transparent)${curLevel.shadow > 0 ? `,
+                  0 2px 10px -2px color-mix(in srgb, ${CUR_ACCENT} ${Math.min(44, curLevel.shadow + 4)}%, rgba(0, 0, 0, 0.24))` : ""} !important;
+    }
 
     [data-ssg-orbit] {
       position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2;
@@ -699,8 +1061,9 @@ function activate(api) {
     return rem > 0 ? `${hr}h${rem}m` : `${hr}h`;
   }
 
-  function updateMeta(row, state, rowKey, now) {
+  function updateMeta(row, state, rowKey, now, isFocused) {
     const wantDot = state === "background";
+    const wantCur = Boolean(isFocused);
     let timerText = "";
     let isStale = false;
     if (SHOW_ELAPSED && TIMED_STATES.has(state) && rowKey) {
@@ -716,12 +1079,15 @@ function activate(api) {
     }
 
     let meta = row.querySelector(":scope > [data-ssg-meta]");
-    if (!wantDot && !timerText) {
+    if (!wantCur && !wantDot && !timerText) {
       meta?.remove();
       row.removeAttribute("data-ssg-has-meta");
+      row.removeAttribute("data-ssg-has-cur");
       return;
     }
     row.setAttribute("data-ssg-has-meta", "1");
+    if (wantCur) row.setAttribute("data-ssg-has-cur", "1");
+    else row.removeAttribute("data-ssg-has-cur");
     if (!meta) {
       meta = document.createElement("span");
       meta.setAttribute("data-ssg-meta", "");
@@ -729,12 +1095,23 @@ function activate(api) {
       row.appendChild(meta);
     }
 
+    let cur = meta.querySelector(":scope > [data-ssg-cur]");
+    if (wantCur && !cur) {
+      cur = document.createElement("span");
+      cur.setAttribute("data-ssg-cur", "");
+      cur.textContent = "在看";
+      meta.prepend(cur);
+    } else if (!wantCur && cur) {
+      cur.remove();
+    }
+
     let dot = meta.querySelector(":scope > [data-ssg-bg-dot]");
     if (wantDot && !dot) {
       dot = document.createElement("span");
       dot.setAttribute("data-ssg-bg-dot", "");
       dot.title = "Background command running";
-      meta.prepend(dot);
+      if (cur) cur.after(dot);
+      else meta.prepend(dot);
     } else if (!wantDot && dot) {
       dot.remove();
     }
@@ -1066,9 +1443,73 @@ function activate(api) {
   const TRIAGE_CYCLE_WINDOW_MS = 6000;
   let summaryEl = null;
 
+  const PROJECT_FALLBACK_PALETTE = [
+    "#38BDF8", "#A855F7", "#F59E0B", "#10B981", "#F43F5E",
+    "#6366F1", "#14B8A6", "#EC4899", "#84CC16", "#FB923C",
+  ];
+
+  function hashProjectColor(name) {
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+    return PROJECT_FALLBACK_PALETTE[Math.abs(h) % PROJECT_FALLBACK_PALETTE.length];
+  }
+
+  function sectionAccent(section, projectName) {
+    if (section) {
+      const inline = section.style?.getPropertyValue("--ct-accent")?.trim();
+      if (inline) return inline;
+      const computed = getComputedStyle(section).getPropertyValue("--ct-accent").trim();
+      if (computed) return computed;
+    }
+    return projectName ? hashProjectColor(projectName) : "#94A3B8";
+  }
+
+  function detectDarkMode() {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    const m = bg && bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+    if (m) {
+      const lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+      return lum < 0.5;
+    }
+    return matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
+  function isRowSelected(row) {
+    const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
+    const ds = target.getAttribute("data-selected");
+    if (ds === "focused") return true;
+    if (ds !== null && ds !== "false" && ds !== "open") return true;
+    if (row.getAttribute("aria-selected") === "true") return true;
+    return Boolean(row.querySelector('[data-selected="focused"], [data-selected="true"], [aria-current="page"], [aria-selected="true"]'));
+  }
+
   function cleanRowTitle(row) {
-    const raw = row.querySelector("[data-row-main-button]")?.textContent?.trim() || "";
-    return raw.replace(/\s*(Running|Awaiting input|Unread response|Waiting)\b.*$/i, "").replace(/[-]/g, "").trim();
+    const btn = row.querySelector("[data-row-main-button]");
+    if (!btn) return "";
+    let text = "";
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        text += node.nodeValue || "";
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.hasAttribute("data-ssg-timer") || node.hasAttribute("data-ssg-cur") || node.hasAttribute("data-cdm-timer")) return;
+      const cls = typeof node.className === "string" ? node.className : "";
+      if (/\bsr-only\b/.test(cls)) return;
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(btn);
+    let cleaned = text
+      .replace(/\s*Forked from\b[\s\S]*$/i, "")
+      .replace(/\s*(Running|Awaiting input|Unread response|Waiting)\b.*$/i, "")
+      .replace(/[-]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length >= 6 && cleaned.length % 2 === 0) {
+      const half = cleaned.slice(0, cleaned.length / 2);
+      if (half === cleaned.slice(cleaned.length / 2)) cleaned = half;
+    }
+    return cleaned;
   }
 
   function sessionIdFromRow(row) {
@@ -1076,27 +1517,181 @@ function activate(api) {
     return key.startsWith("code:") ? key.slice(5) : key;
   }
 
-  function revealRow(row, state, shouldLocate = true) {
+  // ---- React Fiber metadata (project path / git branch / worktree) ----
+  function fiberOf(el) {
+    if (!el) return null;
+    for (const key of Object.keys(el)) {
+      if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) return el[key];
+    }
+    return null;
+  }
+
+  function matchesSessionObj(obj, sid) {
+    if (!obj || typeof obj !== "object") return false;
+    const id = obj.sessionId ?? obj.id ?? obj.rowKey ?? obj.key;
+    if (id === undefined || id === null) return true;
+    const s = String(id);
+    return !sid || s === sid || s === `code:${sid}` || s.endsWith(`:${sid}`);
+  }
+
+  function parsePathProject(rawPath) {
+    if (typeof rawPath !== "string") return { project: "", worktree: "" };
+    const normalized = rawPath.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!normalized || normalized.length < 2) return { project: "", worktree: "" };
+    const wtMatch = normalized.match(/^(.*)\/\.claude\/worktrees\/([^/]+)$/);
+    if (wtMatch) {
+      const base = wtMatch[1].split("/").filter(Boolean).pop() || "";
+      return { project: base, worktree: wtMatch[2] };
+    }
+    const base = normalized.split("/").filter(Boolean).pop() || "";
+    return { project: base, worktree: "" };
+  }
+
+  function extractProjectFields(obj, sid) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const pathVal = obj.cwd ?? obj.workingDirectory ?? obj.projectPath ?? obj.repoPath ?? obj.rootPath ?? obj.folderPath ?? obj.directory;
+    const nameVal = obj.projectName ?? obj.repoName ?? obj.folderName ?? obj.workspaceName;
+    const branchVal = obj.gitBranch ?? obj.branch ?? obj.branchName;
+    const wtVal = obj.worktreeName ?? (typeof obj.worktree === "string" ? obj.worktree : "");
+    if (!pathVal && !nameVal && !branchVal && !wtVal) return null;
+    if (!matchesSessionObj(obj, sid)) return null;
+    const parsed = parsePathProject(typeof pathVal === "string" ? pathVal : "");
+    const project = (typeof nameVal === "string" && nameVal.trim()) || parsed.project || "";
+    const worktree = (typeof wtVal === "string" && wtVal.trim()) || parsed.worktree || "";
+    const branch = typeof branchVal === "string" ? branchVal.trim() : "";
+    if (!project && !branch && !worktree) return null;
+    return { project, branch, worktree };
+  }
+
+  function readRowProjectMeta(row) {
+    const sid = sessionIdFromRow(row);
+    const startNodes = [row, row.querySelector?.("[data-row]"), row.querySelector?.("[data-row-main-button]")];
+    const visited = new Set();
+    let best = { project: "", branch: "", worktree: "" };
+    const merge = (cand) => {
+      if (!cand) return;
+      if (!best.project && cand.project) best.project = cand.project;
+      if (!best.branch && cand.branch) best.branch = cand.branch;
+      if (!best.worktree && cand.worktree) best.worktree = cand.worktree;
+    };
+    const scan = (container) => {
+      if (!container || typeof container !== "object") return;
+      merge(extractProjectFields(container, sid));
+      for (const k of ["session", "item", "row", "entry", "data", "source", "model", "node", "_originalSession"]) {
+        const child = container[k];
+        if (!child || typeof child !== "object") continue;
+        merge(extractProjectFields(child, sid));
+        if (child.data && typeof child.data === "object") merge(extractProjectFields(child.data, sid));
+        if (child.session && typeof child.session === "object") merge(extractProjectFields(child.session, sid));
+      }
+    };
+    for (const node of startNodes) {
+      let fiber = fiberOf(node);
+      for (let depth = 0; fiber && depth < 24; depth++, fiber = fiber.return) {
+        if (visited.has(fiber)) break;
+        visited.add(fiber);
+        scan(fiber.memoizedProps);
+        if (best.project && best.branch) return best;
+        let hook = fiber.memoizedState;
+        for (let h = 0; hook && h < 16; h++, hook = hook.next) {
+          const val = hook.memoizedState;
+          if (!val || typeof val !== "object") continue;
+          scan(val);
+          if (best.project && best.branch) return best;
+        }
+      }
+    }
+    return best;
+  }
+
+  function resolveRowLocation(row) {
     const section = row.closest("[data-group-section]");
-    if (section) {
-      const toggle = section.querySelector("[data-group-toggle]");
-      if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-      if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
-        const more = section.querySelector("[data-ct-more]");
-        if (more && getComputedStyle(row).display === "none") more.click();
+    const sectionLabel = section ? sidebar.label(section) : "";
+    const isCustomGroup = section ? sidebar.isCustomGroup(section) : false;
+    const isScheduled = !section && Boolean(row.closest('[data-select-domain="scheduled"]'));
+    const fiberMeta = readRowProjectMeta(row);
+
+    let project = "";
+    let group = "";
+    if (isCustomGroup) {
+      group = sectionLabel;
+      project = fiberMeta.project || sectionLabel || "未分组";
+      if (group && project.toLowerCase() === group.toLowerCase()) group = "";
+    } else if (sectionLabel) {
+      project = sectionLabel;
+    } else if (isScheduled) {
+      project = "定时任务";
+    } else {
+      project = fiberMeta.project || "未分组";
+    }
+
+    let projectSection = section;
+    if (isCustomGroup && fiberMeta.project) {
+      const targetLower = fiberMeta.project.toLowerCase();
+      const matched = sidebar.sections().find((s) => !sidebar.isCustomGroup(s) && sidebar.label(s).toLowerCase() === targetLower);
+      if (matched) projectSection = matched;
+    }
+
+    const projectColor = sectionAccent(projectSection, project);
+    return {
+      project,
+      group,
+      projectColor,
+      branch: fiberMeta.branch,
+      worktree: fiberMeta.worktree,
+    };
+  }
+
+  function formatRowElapsed(rowKey, state, now) {
+    if (!SHOW_ELAPSED || !TIMED_STATES.has(state) || !rowKey) return { text: "", stale: false };
+    const rec = stateSince.get(rowKey);
+    if (!rec || rec.state !== state) return { text: "", stale: false };
+    const elapsedMs = now - rec.since;
+    let text = formatDuration(elapsedMs);
+    let stale = false;
+    if (STALE_MINUTES > 0 && (state === "running" || state === "background") && elapsedMs >= STALE_MINUTES * 60_000) {
+      stale = true;
+      if (text) text += "!";
+    }
+    return { text, stale };
+  }
+
+  function revealRow(row, state, shouldLocate = true) {
+    const rowKey = row.getAttribute("data-row-key") || "";
+    const recentInlineOpen = Boolean(document.querySelector('.dframe-nav-scroll[data-rs-inline-open="1"]'));
+    if (!recentInlineOpen) {
+      const section = row.closest("[data-group-section]");
+      if (section) {
+        const toggle = section.querySelector("[data-group-toggle]");
+        if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+        if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
+          const more = section.querySelector("[data-ct-more]");
+          if (more && getComputedStyle(row).display === "none") more.click();
+        }
       }
     }
     const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
     const sid = sessionIdFromRow(row);
     const prevSnap = snapshotTranscript();
     requestAnimationFrame(() => {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      target.removeAttribute("data-ssg-flash");
-      void target.offsetWidth;
-      target.setAttribute("data-ssg-flash", "");
-      setTimeout(() => target.removeAttribute("data-ssg-flash"), 1200);
+      const rsRow = recentInlineOpen && rowKey
+        ? [...document.querySelectorAll("[data-rs-panel] button.rs-row[data-rs-key]")].find((b) => b.getAttribute("data-rs-key") === rowKey)
+        : null;
+      if (rsRow) {
+        rsRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        rsRow.removeAttribute("data-rs-flash");
+        void rsRow.offsetWidth;
+        rsRow.setAttribute("data-rs-flash", "1");
+        setTimeout(() => rsRow.removeAttribute("data-rs-flash"), 1200);
+      } else {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.removeAttribute("data-ssg-flash");
+        void target.offsetWidth;
+        target.setAttribute("data-ssg-flash", "");
+        setTimeout(() => target.removeAttribute("data-ssg-flash"), 1200);
+      }
       const mainBtn = row.querySelector("[data-row-main-button]");
-      if (mainBtn && !target.hasAttribute("data-selected")) mainBtn.click();
+      if (mainBtn && !isRowSelected(row)) mainBtn.click();
       if (shouldLocate) scheduleLocateAndHighlight(sid, state, prevSnap);
     });
   }
@@ -1106,10 +1701,8 @@ function activate(api) {
     if (!matches.length) return;
     let idx = (jumpCursor.get(stateKey) ?? -1) + 1;
     if (idx >= matches.length) idx = 0;
-    if (matches.length > 1) {
-      const candidate = matches[idx];
-      const target = candidate.matches("[data-row]") ? candidate : (candidate.querySelector(":scope > [data-row]") ?? candidate);
-      if (target.hasAttribute("data-selected")) idx = (idx + 1) % matches.length;
+    if (matches.length > 1 && isRowSelected(matches[idx])) {
+      idx = (idx + 1) % matches.length;
     }
     jumpCursor.set(stateKey, idx);
     const chosen = matches[idx];
@@ -1130,6 +1723,32 @@ function activate(api) {
       if (st in byState) byState[st].push({ row, state: st, key: row.getAttribute("data-row-key") || "" });
     }
     return [...byState.failed, ...byState.waiting, ...byState.unread, ...byState.running, ...byState.background];
+  }
+
+  function previewNextTriageKey(queue, currentSelectedKey, now) {
+    if (!queue.length) return null;
+    if (queue.length === 1) return queue[0].key;
+    const visited = now - lastTriageAt > TRIAGE_CYCLE_WINDOW_MS ? new Set() : new Set(triageCycleVisited);
+    if (currentSelectedKey) visited.add(currentSelectedKey);
+    const currentItem = currentSelectedKey ? queue.find((it) => it.key === currentSelectedKey) : null;
+    const currentRank = currentItem ? TRIAGE_ORDER.indexOf(currentItem.state) : 99;
+    const higher = queue.find((it) =>
+      it.key !== currentSelectedKey && !visited.has(it.key) && TRIAGE_ORDER.indexOf(it.state) < currentRank
+    );
+    if (higher) return higher.key;
+    const best = queue.find((it) => it.key !== currentSelectedKey && !visited.has(it.key));
+    if (best) {
+      if (currentItem && currentItem.state === best.state) {
+        const curIdx = queue.findIndex((it) => it.key === currentSelectedKey);
+        for (let offset = 1; offset < queue.length; offset++) {
+          const idx = (curIdx + offset) % queue.length;
+          if (queue[idx].state === best.state && !visited.has(queue[idx].key)) return queue[idx].key;
+        }
+      }
+      return best.key;
+    }
+    const fresh = queue.find((it) => it.key !== currentSelectedKey);
+    return (fresh || queue[0]).key;
   }
 
   function pickNextTriageItem(queue, currentSelectedKey, now) {
@@ -1213,10 +1832,7 @@ function activate(api) {
     }
 
     const now = Date.now();
-    const currentSelectedItem = queue.find(({ row }) => {
-      const t = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
-      return t.hasAttribute("data-selected");
-    });
+    const currentSelectedItem = queue.find(({ row }) => isRowSelected(row));
     const currentSelectedKey = currentSelectedItem?.key || null;
 
     const pickIdx = pickNextTriageItem(queue, currentSelectedKey, now);
@@ -1251,6 +1867,360 @@ function activate(api) {
     };
   }
 
+  // ---- Summary Bar Hover Popover ----
+  const POPOVER_TITLES = {
+    next: "优先处理队列",
+    running: "正在运行",
+    background: "后台运行",
+    waiting: "等你确认 / 输入",
+    failed: "报错异常",
+    unread: "未读回复",
+  };
+  let popoverEl = null;
+  let popoverMode = null;
+  let popoverTriggerEl = null;
+  let popoverOpenTimer = null;
+  let popoverCloseTimer = null;
+  let popoverLastSig = "";
+
+  function clearPopoverTimers() {
+    clearTimeout(popoverOpenTimer);
+    clearTimeout(popoverCloseTimer);
+    popoverOpenTimer = null;
+    popoverCloseTimer = null;
+  }
+
+  function setTriggerOpenState(el, open) {
+    if (!el || !el.isConnected) return;
+    if (open) el.setAttribute("data-ssg-pop-open", "1");
+    else el.removeAttribute("data-ssg-pop-open");
+  }
+
+  function closePopover() {
+    clearPopoverTimers();
+    setTriggerOpenState(popoverTriggerEl, false);
+    popoverEl?.remove();
+    popoverEl = null;
+    popoverMode = null;
+    popoverTriggerEl = null;
+    popoverLastSig = "";
+  }
+
+  function collectPopoverItems(mode) {
+    const now = Date.now();
+    const rawItems = mode === "next"
+      ? buildTriageQueue()
+      : sidebar.rows()
+        .map((row) => ({ row, state: sidebar.rowState(row), key: row.getAttribute("data-row-key") || "" }))
+        .filter((it) => it.state === mode);
+
+    const currentSelectedKey = rawItems.find(({ row }) => isRowSelected(row))?.key || null;
+    const nextKey = mode === "next" ? previewNextTriageKey(rawItems, currentSelectedKey, now) : null;
+
+    return rawItems.map(({ row, state, key }) => {
+      const title = cleanRowTitle(row) || "未命名会话";
+      const loc = resolveRowLocation(row);
+      const elapsed = formatRowElapsed(key, state, now);
+      const selected = isRowSelected(row);
+      let bgNote = "";
+      if (state === "background") {
+        const bg = sidebar.rowBackground(row);
+        if (bg.tasks > 0) bgNote = `${bg.tasks} 后台任务`;
+        else if (bg.loops > 0) bgNote = `${bg.loops} 循环`;
+        else if (bg.wakesSoon) bgNote = "即将唤醒";
+      }
+      return {
+        row,
+        key,
+        state,
+        title,
+        project: loc.project,
+        group: loc.group,
+        projectColor: loc.projectColor,
+        branch: loc.branch,
+        worktree: loc.worktree,
+        elapsedText: elapsed.text,
+        elapsedStale: elapsed.stale,
+        bgNote,
+        selected,
+        isNext: Boolean(nextKey && key === nextKey),
+      };
+    });
+  }
+
+  function positionPopover() {
+    if (!popoverEl || !popoverEl.isConnected) return;
+    const anchor = (popoverTriggerEl && popoverTriggerEl.isConnected) ? popoverTriggerEl : summaryEl;
+    if (!anchor || !anchor.isConnected) {
+      closePopover();
+      return;
+    }
+    const aRect = anchor.getBoundingClientRect();
+    const sRect = summaryEl?.isConnected ? summaryEl.getBoundingClientRect() : aRect;
+    const popW = Math.min(344, window.innerWidth - 24);
+    const margin = 10;
+    const desiredLeft = Math.max(margin, Math.min(sRect.left, aRect.left));
+    const left = Math.max(margin, Math.min(desiredLeft, window.innerWidth - popW - margin));
+
+    popoverEl.style.left = `${Math.round(left)}px`;
+    const baseTop = Math.round(Math.max(aRect.bottom, sRect.bottom) + 6);
+    popoverEl.style.top = `${baseTop}px`;
+    const popRect = popoverEl.getBoundingClientRect();
+    if (popRect.bottom > window.innerHeight - margin) {
+      const aboveTop = Math.round(Math.min(aRect.top, sRect.top) - popRect.height - 6);
+      if (aboveTop >= margin) {
+        popoverEl.style.top = `${aboveTop}px`;
+      } else {
+        popoverEl.style.top = `${Math.max(margin, window.innerHeight - popRect.height - margin)}px`;
+      }
+    }
+  }
+
+  function renderPopoverContent(mode, force = false) {
+    if (!popoverEl || !popoverEl.isConnected) return;
+    const items = collectPopoverItems(mode);
+    if (!items.length) {
+      closePopover();
+      return;
+    }
+
+    const accent = mode === "next"
+      ? (colors[items[0].state] || colors.running)
+      : (colors[mode] || colors.running);
+    const theme = detectDarkMode() ? "dark" : "light";
+    const sig = `${mode}|${theme}|${accent}|` + items.map((it) =>
+      `${it.key}:${it.state}:${it.title}:${it.project}:${it.group}:${it.branch}:${it.elapsedText}:${it.elapsedStale ? 1 : 0}:${it.bgNote}:${it.selected ? 1 : 0}:${it.isNext ? 1 : 0}`
+    ).join(";");
+    if (!force && sig === popoverLastSig) return;
+    popoverLastSig = sig;
+
+    popoverEl.setAttribute("data-mode", mode);
+    popoverEl.setAttribute("data-theme", theme);
+    popoverEl.style.setProperty("--pop-color", accent);
+    popoverEl.setAttribute("aria-label", POPOVER_TITLES[mode] || mode);
+
+    const projectSet = new Set(items.map((it) => it.project).filter(Boolean));
+    const prevList = popoverEl.querySelector(".ssg-pop-list");
+    const scrollTop = prevList ? prevList.scrollTop : 0;
+
+    popoverEl.innerHTML = "";
+
+    const head = document.createElement("div");
+    head.className = "ssg-pop-head";
+    const headDot = document.createElement("span");
+    headDot.className = "ssg-pop-head-dot";
+    head.appendChild(headDot);
+    const headTitle = document.createElement("span");
+    headTitle.className = "ssg-pop-head-title";
+    headTitle.textContent = POPOVER_TITLES[mode] || mode;
+    head.appendChild(headTitle);
+    const headMeta = document.createElement("span");
+    headMeta.className = "ssg-pop-head-meta";
+    headMeta.textContent = projectSet.size > 1
+      ? `${items.length} 个会话 · ${projectSet.size} 个项目`
+      : `${items.length} 个会话`;
+    head.appendChild(headMeta);
+    popoverEl.appendChild(head);
+
+    const list = document.createElement("div");
+    list.className = "ssg-pop-list";
+
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ssg-pop-item";
+      btn.setAttribute("data-state", item.state);
+      btn.setAttribute("data-key", item.key);
+      if (item.selected) btn.setAttribute("data-selected", "1");
+      btn.style.setProperty("--item-color", colors[item.state] || colors.running);
+
+      const dot = document.createElement("span");
+      dot.className = "ssg-pop-item-dot";
+      btn.appendChild(dot);
+
+      const body = document.createElement("span");
+      body.className = "ssg-pop-item-body";
+
+      const top = document.createElement("span");
+      top.className = "ssg-pop-item-top";
+      const titleEl = document.createElement("span");
+      titleEl.className = "ssg-pop-item-title";
+      titleEl.textContent = item.title;
+      top.appendChild(titleEl);
+
+      if (item.elapsedText) {
+        const timeEl = document.createElement("span");
+        timeEl.className = "ssg-pop-item-time";
+        if (item.elapsedStale) timeEl.setAttribute("data-stale", "1");
+        timeEl.textContent = item.elapsedText;
+        top.appendChild(timeEl);
+      }
+      body.appendChild(top);
+
+      const meta = document.createElement("span");
+      meta.className = "ssg-pop-item-meta";
+
+      if (item.isNext) {
+        const nextTag = document.createElement("span");
+        nextTag.className = "ssg-pop-tag ssg-pop-tag-next";
+        nextTag.textContent = "下一条";
+        meta.appendChild(nextTag);
+      }
+
+      if (mode === "next") {
+        const stateTag = document.createElement("span");
+        stateTag.className = "ssg-pop-tag ssg-pop-tag-state";
+        stateTag.textContent = STATE_META[item.state]?.label || item.state;
+        meta.appendChild(stateTag);
+      }
+
+      const projEl = document.createElement("span");
+      projEl.className = "ssg-pop-proj";
+      projEl.style.setProperty("--proj-color", item.projectColor);
+      const projDot = document.createElement("span");
+      projDot.className = "ssg-pop-proj-dot";
+      projEl.appendChild(projDot);
+      const projTxt = document.createElement("span");
+      projTxt.className = "ssg-pop-proj-txt";
+      projTxt.textContent = item.project;
+      projEl.appendChild(projTxt);
+      meta.appendChild(projEl);
+
+      if (item.group) {
+        const grp = document.createElement("span");
+        grp.className = "ssg-pop-tag";
+        grp.textContent = `分组: ${item.group}`;
+        meta.appendChild(grp);
+      }
+
+      if (item.branch) {
+        const br = document.createElement("span");
+        br.className = "ssg-pop-tag ssg-pop-tag-mono";
+        br.textContent = `⎇ ${item.branch}`;
+        meta.appendChild(br);
+      } else if (item.worktree) {
+        const wt = document.createElement("span");
+        wt.className = "ssg-pop-tag ssg-pop-tag-mono";
+        wt.textContent = `wt:${item.worktree}`;
+        meta.appendChild(wt);
+      }
+
+      if (item.bgNote) {
+        const bgTag = document.createElement("span");
+        bgTag.className = "ssg-pop-tag";
+        bgTag.textContent = item.bgNote;
+        meta.appendChild(bgTag);
+      }
+
+      if (item.selected) {
+        const cur = document.createElement("span");
+        cur.className = "ssg-pop-tag";
+        cur.textContent = "当前";
+        meta.appendChild(cur);
+      }
+
+      body.appendChild(meta);
+      btn.appendChild(body);
+
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const targetRow = sidebar.rows().find((r) => r.getAttribute("data-row-key") === item.key) || item.row;
+        const targetState = targetRow ? sidebar.rowState(targetRow) : item.state;
+        const effState = targetState === "idle" ? item.state : targetState;
+        closePopover();
+        if (targetRow) {
+          const stMeta = STATE_META[effState] || { label: effState, hint: "" };
+          showToast({
+            color: colors[effState] || colors.running,
+            badge: `${stMeta.label} · ${item.project}`,
+            title: item.title,
+            hint: stMeta.hint,
+          });
+          revealRow(targetRow, effState, true);
+        }
+      });
+
+      list.appendChild(btn);
+    }
+    popoverEl.appendChild(list);
+
+    const foot = document.createElement("div");
+    foot.className = "ssg-pop-foot";
+    const footLeft = document.createElement("span");
+    footLeft.textContent = "点击条目直达对应会话";
+    foot.appendChild(footLeft);
+    const footRight = document.createElement("span");
+    footRight.textContent = mode === "next"
+      ? (ALL_SHORTCUTS_LABEL ? `快捷键 ${ALL_SHORTCUTS_LABEL}` : "按优先级循环切换")
+      : "点击胶囊依次切换";
+    foot.appendChild(footRight);
+    popoverEl.appendChild(foot);
+
+    if (scrollTop > 0) list.scrollTop = scrollTop;
+    positionPopover();
+  }
+
+  function openPopover(mode, triggerEl) {
+    clearPopoverTimers();
+    const items = collectPopoverItems(mode);
+    if (!items.length) {
+      closePopover();
+      return false;
+    }
+    if (popoverTriggerEl && popoverTriggerEl !== triggerEl) {
+      setTriggerOpenState(popoverTriggerEl, false);
+    }
+    popoverMode = mode;
+    popoverTriggerEl = triggerEl || null;
+    setTriggerOpenState(popoverTriggerEl, true);
+
+    if (!popoverEl || !popoverEl.isConnected) {
+      popoverEl = document.createElement("div");
+      popoverEl.setAttribute("data-ssg-popover", "");
+      popoverEl.setAttribute("role", "dialog");
+      popoverEl.addEventListener("mouseenter", () => {
+        clearTimeout(popoverCloseTimer);
+        popoverCloseTimer = null;
+      });
+      popoverEl.addEventListener("mouseleave", () => schedulePopoverClose());
+      document.body.appendChild(popoverEl);
+    }
+    renderPopoverContent(mode, true);
+    return true;
+  }
+
+  function schedulePopoverOpen(mode, triggerEl) {
+    clearTimeout(popoverCloseTimer);
+    popoverCloseTimer = null;
+    clearTimeout(popoverOpenTimer);
+    // Switch instantaneously when moving between adjacent pills while popover is already open.
+    const delay = popoverEl && popoverEl.isConnected ? 0 : 110;
+    if (delay === 0) {
+      openPopover(mode, triggerEl);
+    } else {
+      popoverOpenTimer = setTimeout(() => {
+        popoverOpenTimer = null;
+        openPopover(mode, triggerEl);
+      }, delay);
+    }
+  }
+
+  function schedulePopoverClose() {
+    clearTimeout(popoverOpenTimer);
+    popoverOpenTimer = null;
+    clearTimeout(popoverCloseTimer);
+    popoverCloseTimer = setTimeout(() => {
+      popoverCloseTimer = null;
+      closePopover();
+    }, 180);
+  }
+
+  function refreshPopover() {
+    if (!popoverEl || !popoverEl.isConnected || !popoverMode) return;
+    renderPopoverContent(popoverMode, false);
+  }
+
   function matchComboShortcut(event, spec) {
     if (!spec || spec.kind !== "combo") return 0;
     if (event.metaKey !== spec.meta || event.ctrlKey !== spec.ctrl || event.altKey !== spec.alt) return 0;
@@ -1266,11 +2236,20 @@ function activate(api) {
   let modTap = null;
   const lastModTapByCode = new Map();
 
-  function onPointerDown() {
+  function onPointerDown(event) {
     if (modTap) modTap.dirty = true;
+    if (popoverEl && popoverEl.isConnected) {
+      const target = event.target;
+      if (target instanceof Node && !popoverEl.contains(target) && !summaryEl?.contains(target)) {
+        closePopover();
+      }
+    }
   }
 
   function onKeyDown(event) {
+    if (event.key === "Escape" && popoverEl && popoverEl.isConnected) {
+      closePopover();
+    }
     if (!PARSED_SHORTCUTS.length) return;
 
     if (SOLO_OR_DOUBLE_MODS.length) {
@@ -1298,6 +2277,7 @@ function activate(api) {
       if (event.isComposing && !event.altKey) return;
       event.preventDefault();
       event.stopPropagation();
+      closePopover();
       triageStep(dir, spec.label);
       return;
     }
@@ -1318,6 +2298,7 @@ function activate(api) {
       const prev = lastModTapByCode.get(tap.code) || 0;
       if (now - prev <= 340) {
         lastModTapByCode.delete(tap.code);
+        closePopover();
         triageStep(1, dblSpec.label);
         return;
       }
@@ -1325,12 +2306,18 @@ function activate(api) {
     }
     const soloSpec = specs.find((s) => s.kind === "solo-mod");
     if (soloSpec) {
+      closePopover();
       triageStep(1, soloSpec.label);
     }
   }
 
   function onWindowBlur() {
     modTap = null;
+    closePopover();
+  }
+
+  function onWindowResize() {
+    if (popoverEl && popoverEl.isConnected) positionPopover();
   }
 
   window.addEventListener("keydown", onKeyDown, true);
@@ -1339,6 +2326,7 @@ function activate(api) {
   window.addEventListener("wheel", onUserManualScroll, { capture: true, passive: true });
   window.addEventListener("touchmove", onUserManualScroll, { capture: true, passive: true });
   window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("resize", onWindowResize);
 
   function summaryMountHost() {
     const navScroll = document.querySelector(".dframe-nav-scroll");
@@ -1347,8 +2335,14 @@ function activate(api) {
     return firstSection?.parentElement?.parentElement ?? firstSection?.parentElement ?? null;
   }
 
+  function bindPopoverTrigger(btn, mode) {
+    btn.addEventListener("mouseenter", () => schedulePopoverOpen(mode, btn));
+    btn.addEventListener("mouseleave", () => schedulePopoverClose());
+  }
+
   function updateSummaryBar(counts) {
     if (!SHOW_SUMMARY) {
+      closePopover();
       summaryEl?.remove();
       summaryEl = null;
       return;
@@ -1360,6 +2354,7 @@ function activate(api) {
       summaryEl.setAttribute("data-ssg-summary", "");
       summaryEl.setAttribute("role", "toolbar");
       summaryEl.setAttribute("aria-label", "Session status summary");
+      summaryEl.addEventListener("mouseleave", () => schedulePopoverClose());
       host.prepend(summaryEl);
     } else if (summaryEl.parentElement !== host) {
       host.prepend(summaryEl);
@@ -1367,6 +2362,7 @@ function activate(api) {
 
     const activeItems = SUMMARY_ORDER.filter((item) => (counts[item.key] || 0) > 0);
     if (!activeItems.length) {
+      closePopover();
       summaryEl.hidden = true;
       return;
     }
@@ -1385,9 +2381,16 @@ function activate(api) {
       nextBtn.type = "button";
       nextBtn.setAttribute("data-ssg-next-btn", "");
       nextBtn.style.setProperty("--next-color", colors[topPriority]);
-      nextBtn.title = `按优先级（报错→待输入→未读→运行中→后台）切到下一条${ALL_SHORTCUTS_LABEL ? ` (${ALL_SHORTCUTS_LABEL})` : ""}`;
+      nextBtn.setAttribute(
+        "aria-label",
+        `按优先级（报错→待输入→未读→运行中→后台）切到下一条${ALL_SHORTCUTS_LABEL ? ` (${ALL_SHORTCUTS_LABEL})` : ""}`
+      );
       nextBtn.textContent = NEXT_BTN_SHORTCUT_LABEL ? `⚡ 下一条 ${NEXT_BTN_SHORTCUT_LABEL}` : "⚡ 下一条";
-      nextBtn.addEventListener("click", () => triageStep(1));
+      nextBtn.addEventListener("click", () => {
+        closePopover();
+        triageStep(1);
+      });
+      bindPopoverTrigger(nextBtn, "next");
       summaryEl.appendChild(nextBtn);
     }
 
@@ -1396,22 +2399,41 @@ function activate(api) {
       btn.type = "button";
       btn.setAttribute("data-ssg-pill", item.key);
       btn.style.setProperty("--pill-color", colors[item.key]);
-      btn.title = `点击跳转到下一条「${item.label}」会话`;
+      btn.setAttribute("aria-label", `点击跳转到下一条「${item.label}」会话，悬停查看列表`);
       const dot = document.createElement("i");
       btn.appendChild(dot);
       btn.append(`${counts[item.key]} ${item.label}`);
-      btn.addEventListener("click", () => jumpToState(item.key));
+      btn.addEventListener("click", () => {
+        closePopover();
+        jumpToState(item.key);
+      });
+      bindPopoverTrigger(btn, item.key);
       summaryEl.appendChild(btn);
+    }
+
+    if (popoverEl && popoverEl.isConnected && popoverMode) {
+      const nextAnchor = popoverMode === "next"
+        ? summaryEl.querySelector("[data-ssg-next-btn]")
+        : summaryEl.querySelector(`[data-ssg-pill="${popoverMode}"]`);
+      if (nextAnchor) {
+        popoverTriggerEl = nextAnchor;
+        setTriggerOpenState(popoverTriggerEl, true);
+      } else {
+        closePopover();
+      }
     }
   }
 
   function apply() {
     const now = Date.now();
+    const urlMatch = (location.pathname || "").match(/\/(?:epitaxy|code|chat|cowork)\/([^/?#]+)/);
+    const urlSid = urlMatch ? decodeURIComponent(urlMatch[1]) : "";
     const activeRows = new Set();
     const counts = { running: 0, background: 0, waiting: 0, unread: 0, failed: 0 };
 
     for (const row of sidebar.rows()) {
       const rowKey = row.getAttribute("data-row-key") || "";
+      const sid = sessionIdFromRow(row);
       const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
       activeRows.add(target);
       const state = sidebar.rowState(row);
@@ -1443,13 +2465,17 @@ function activate(api) {
       const wantSparks = state === "running" && ANIMATION === "sparks";
       updateSparks(target, wantSparks);
 
-      updateMeta(target, state, rowKey, now);
+      const selVal = target.getAttribute("data-selected") || row.getAttribute("data-selected") || "";
+      const isFocused = selVal === "focused"
+        || (selVal !== "open" && (Boolean(row.querySelector('[aria-current="page"]')) || Boolean(urlSid && sid === urlSid)));
+      updateMeta(target, state, rowKey, now, isFocused);
     }
 
-    for (const stale of document.querySelectorAll("[data-ssg-state]")) {
+    for (const stale of document.querySelectorAll("[data-ssg-state], [data-ssg-has-meta], [data-ssg-has-cur]")) {
       if (!activeRows.has(stale)) {
         stale.removeAttribute("data-ssg-state");
         stale.removeAttribute("data-ssg-has-meta");
+        stale.removeAttribute("data-ssg-has-cur");
         stale.querySelector(":scope > [data-ssg-orbit]")?.remove();
         stale.querySelector(":scope > [data-ssg-sparks]")?.remove();
         stale.querySelector(":scope > [data-ssg-meta]")?.remove();
@@ -1457,12 +2483,36 @@ function activate(api) {
     }
 
     updateSummaryBar(counts);
+    refreshPopover();
     flushSince();
   }
 
   // Diagnostic & verification helpers for DevTools Console / dev_loop.py
   window.__cdmTriageNext = () => triageStep(1);
   window.__cdmShortcuts = () => PARSED_SHORTCUTS.map((s) => ({ kind: s.kind, code: s.code, label: s.label }));
+  window.__cdmSummaryPopover = {
+    open(mode = "running") {
+      const trigger = mode === "next"
+        ? summaryEl?.querySelector("[data-ssg-next-btn]")
+        : summaryEl?.querySelector(`[data-ssg-pill="${mode}"]`);
+      const ok = openPopover(mode, trigger || summaryEl);
+      return { ok, mode, items: collectPopoverItems(mode).map(({ row, ...rest }) => rest) };
+    },
+    close() {
+      closePopover();
+      return { ok: true };
+    },
+    inspect(mode) {
+      const targetMode = mode || popoverMode || "running";
+      const rect = popoverEl?.isConnected ? popoverEl.getBoundingClientRect() : null;
+      return {
+        open: Boolean(popoverEl?.isConnected),
+        mode: popoverMode,
+        rect: rect ? { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) } : null,
+        items: collectPopoverItems(targetMode).map(({ row, ...rest }) => rest),
+      };
+    },
+  };
   window.__cdmFocusCurrent = (state = "unread") => {
     const target = findReadingTarget(state);
     if (!target) return { ok: false, reason: "no-target" };
@@ -1483,11 +2533,18 @@ function activate(api) {
   };
   window.__cdmStatusDebug = () => sidebar.rows().map((row) => {
     const key = row.getAttribute("data-row-key");
+    const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
     const rec = key ? stateSince.get(key) : null;
+    const loc = resolveRowLocation(row);
     return {
       key,
-      title: row.querySelector("[data-row-main-button]")?.textContent?.trim()?.slice(0, 40) || "",
+      title: cleanRowTitle(row).slice(0, 40),
+      project: loc.project,
+      group: loc.group || null,
+      branch: loc.branch || null,
       state: sidebar.rowState(row),
+      selected: target.getAttribute("data-selected") || null,
+      hasCurBadge: Boolean(target.querySelector(":scope > [data-ssg-meta] > [data-ssg-cur]")),
       sinceMs: rec ? Date.now() - rec.since : null,
       bg: sidebar.rowBackground(row),
       dots: [...row.querySelectorAll('[role="status"], [role="img"], .status-dot, [data-cds="Pulse"], [class*="df-tab-dot"], [data-attention]')].map((el) => ({
@@ -1511,24 +2568,28 @@ function activate(api) {
     window.removeEventListener("wheel", onUserManualScroll, true);
     window.removeEventListener("touchmove", onUserManualScroll, true);
     window.removeEventListener("blur", onWindowBlur);
+    window.removeEventListener("resize", onWindowResize);
     clearInterval(bgPoll);
     clearTimeout(focusClearTimer);
     clearTimeout(pendingLocateTimer);
     clearSettleGuards();
     clearTimeout(toastTimer);
     clearTimeout(toastRemoveTimer);
+    closePopover();
     cancelAnimationFrame(orbitFrame);
     delete window.__cdmStatusDebug;
     delete window.__cdmTriageNext;
     delete window.__cdmShortcuts;
+    delete window.__cdmSummaryPopover;
     delete window.__cdmFocusCurrent;
     summaryEl?.remove();
     summaryEl = null;
     toastEl?.remove();
     toastEl = null;
-    document.querySelectorAll("[data-ssg-summary], [data-ssg-toast], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
+    document.querySelectorAll("[data-ssg-summary], [data-ssg-popover], [data-ssg-toast], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
     document.querySelectorAll("[data-ssg-has-meta]").forEach((el) => el.removeAttribute("data-ssg-has-meta"));
+    document.querySelectorAll("[data-ssg-has-cur]").forEach((el) => el.removeAttribute("data-ssg-has-cur"));
     document.querySelectorAll("[data-ssg-flash]").forEach((el) => el.removeAttribute("data-ssg-flash"));
     document.querySelectorAll("[data-ssg-focus-block]").forEach((el) => {
       el.removeAttribute("data-ssg-focus-block");

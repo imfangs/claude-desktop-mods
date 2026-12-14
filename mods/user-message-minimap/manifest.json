@@ -1,0 +1,73 @@
+{
+  "id": "user-message-minimap",
+  "name": "我的消息缩略图 (User Message Minimap)",
+  "version": "1.0.1",
+  "description": "Automatically shows a sleek right-edge minimap and expandable outline of ONLY your sent messages inside every session, with hover preview, active viewport sync, instant filtering, and one-click jump.",
+  "author": "hangvlog",
+  "icon": { "symbol": "list.bullet.indent", "color": "#6366F1" },
+  "main": "main.js",
+  "touches": ["main"],
+  "settings": [
+    {
+      "key": "defaultMode",
+      "type": "choice",
+      "label": "Default display mode",
+      "description": "How the user-message navigator appears when entering a session.",
+      "options": [
+        { "value": "rail", "label": "右侧刻线缩略图（悬停预览，点击展开）" },
+        { "value": "drawer", "label": "进入会话自动展开列表" },
+        { "value": "pill", "label": "仅右上角数量胶囊（点击展开）" }
+      ],
+      "default": "rail"
+    },
+    {
+      "key": "toggleShortcut",
+      "type": "shortcut",
+      "label": "Toggle message list drawer shortcut",
+      "description": "Shortcut to expand or collapse the user-messages outline drawer.",
+      "default": "Alt+KeyM"
+    },
+    {
+      "key": "sortOrder",
+      "type": "choice",
+      "label": "Message order in drawer",
+      "description": "Order of user messages shown inside the expanded drawer (the minimap rail always stays chronological top-to-bottom).",
+      "options": [
+        { "value": "asc", "label": "正序（从早到晚，与对话一致）" },
+        { "value": "desc", "label": "倒序（最新提问在顶部）" }
+      ],
+      "default": "asc"
+    },
+    {
+      "key": "minMessages",
+      "type": "number",
+      "label": "Minimum user messages to show",
+      "description": "Hide the minimap when a session has fewer user messages than this number.",
+      "min": 1,
+      "max": 10,
+      "default": 1
+    },
+    {
+      "key": "showHoverPreview",
+      "type": "toggle",
+      "label": "Show hover preview card on ticks",
+      "description": "Pop up a floating preview card when hovering over any minimap tick bar.",
+      "default": true
+    },
+    {
+      "key": "showTimestamps",
+      "type": "toggle",
+      "label": "Show timestamps",
+      "description": "Display relative or clock time beside each user message in previews and the drawer.",
+      "default": true
+    },
+    {
+      "key": "closeDrawerOnJump",
+      "type": "toggle",
+      "label": "Collapse drawer after jumping",
+      "description": "Automatically collapse an unpinned drawer after clicking a message to jump.",
+      "default": false
+    }
+  ],
+  "testedOn": "Claude 19.9903.1"
+}

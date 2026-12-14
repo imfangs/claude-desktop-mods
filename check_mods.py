@@ -58,8 +58,14 @@ def check_settings(settings):
             max_count = spec.get("maxCount")
             if max_count is not None and (not isinstance(max_count, int) or not 1 <= max_count <= 5):
                 problems.append(f"setting {key!r}: maxCount must be an integer between 1 and 5")
-        elif kind not in ("toggle", "choice", "number", "shortcut", "hidden"):
-            problems.append(f"setting {key!r}: type is choice, toggle, number, shortcut or hidden")
+        elif kind == "color":
+            if not isinstance(default, str) or (default != "" and not COLOR.match(default)):
+                problems.append(f"setting {key!r}: a color's default must be '#RRGGBB' or '' (auto)")
+            presets = spec.get("presets", [])
+            if not isinstance(presets, list) or any(not isinstance(c, str) or not COLOR.match(c) for c in presets):
+                problems.append(f"setting {key!r}: presets must be a list of '#RRGGBB' hex colors")
+        elif kind not in ("toggle", "choice", "number", "shortcut", "color", "hidden"):
+            problems.append(f"setting {key!r}: type is choice, toggle, number, shortcut, color or hidden")
     return problems
 
 

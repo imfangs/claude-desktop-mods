@@ -23,8 +23,9 @@ Color-codes each individual session row in Claude's Code sidebar by live status 
   - Press ``⌥` `` (forward) / ``⌥⇧` `` (back) — or configure `⌥Tab`, `⌥]`, `⌘⇧J` — or click `⚡ 下一条` in the sticky summary bar, to cycle through active sessions in **`Failed → Waiting → Unread → Running → Background`** order.
   - Automatically locates where to start reading: by default (`latest-query`), jumps straight to your **latest user query** at the top of the viewport for `waiting` and `unread` sessions (and for `failed` when the error sits on the same screen) so you immediately recall the context and read straight down into Claude's reply without scrolling back up; can be switched to `latest-reply` in settings. Also re-settles against Claude's post-switch auto-scroll-to-bottom unless you manually scroll.
   - Gently lifts the target block (`translateY(-5px)`) with a status-tinted background wash and shimmer sweep, accompanied by a compact top HUD toast.
-- **Sticky top status summary bar + one-click jump**
+- **Sticky top status summary bar + hover popover & one-click jump**
   - Appears at the top of the sidebar only when active sessions exist (`等你` / `出错` / `运行` / `后台` / `未读`).
+  - Hovering any status pill (e.g. `运行`) or `⚡ 下一条` opens a live-updating floating popover listing the matching sessions with their project color badge, custom group / git branch (when present), elapsed duration & stale alert; clicking any item jumps directly to that session.
   - Clicking a pill cycles through every session in that state, auto-expands collapsed groups or Color Tabs' "Show more", smoothly scrolls, flashes a highlight ring, and jumps directly to the session.
 - **Elapsed duration badge + stale alert**
   - Persists state entry timestamps in `localStorage` across hot reloads and displays a compact monospace duration (`45s`, `3m`, `18m`) on running, background and waiting rows.

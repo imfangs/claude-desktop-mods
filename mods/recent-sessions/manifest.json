@@ -1,7 +1,7 @@
 {
   "id": "recent-sessions",
   "name": "Recent Sessions",
-  "version": "1.0.1",
+  "version": "1.2.1",
   "description": "Adds a Codex-style Recent Sessions button at the top of the sidebar showing recently active chats filtered by time range (Today / 3d / 7d / All), each with a colored project tag pill.",
   "author": "hangvlog",
   "icon": { "symbol": "alarm.fill", "color": "#F59E0B" },

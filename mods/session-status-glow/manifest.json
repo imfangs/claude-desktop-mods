@@ -1,8 +1,8 @@
 {
   "id": "session-status-glow",
   "name": "Session Status Glow",
-  "version": "1.3.6",
-  "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread → running → background) landing on your latest query with float highlight, sticky summary bar, timers, and animations.",
+  "version": "1.3.9",
+  "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread → running → background) landing on your latest query with float highlight, sticky summary bar with hover session/project popover, timers, and animations.",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },
   "main": "main.js",
@@ -84,7 +84,7 @@
       "label": "Status color palette",
       "description": "Color scheme for running, background, waiting, unread and failed sessions.",
       "options": [
-        { "value": "traffic", "label": "Classic (蓝运行 / 紫后台 / 橙等你 / 绿未读 / 红出错)" },
+        { "value": "traffic", "label": "Classic (蓝运行 / 柔紫后台 / 橙等你 / 绿未读 / 红出错)" },
         { "value": "claude", "label": "Warm Claude (陶土运行 / 薰衣草后台 / 琥珀等你 / 苔绿未读 / 砖红出错)" },
         { "value": "neon", "label": "Vivid (青蓝运行 / 电光紫后台 / 明黄等你 / 翠绿未读 / 玫红出错)" },
         { "value": "soft", "label": "Soft pastel (柔蓝 / 淡紫 / 暖杏 / 薄荷 / 柔红)" }
@@ -102,6 +102,47 @@
         { "value": "vivid", "label": "Vivid (鲜明)" }
       ],
       "default": "medium"
+    },
+    {
+      "key": "currentSessionColor",
+      "type": "color",
+      "label": "Current session color",
+      "description": "Background & border color for the currently viewed (\"在看\") session. Pick any custom color or click a soft preset.",
+      "presets": ["#8D96A5", "#B88672", "#628DD6", "#7E82D6", "#5FA188", "#D97757"],
+      "default": "#8D96A5"
+    },
+    {
+      "key": "currentSessionIntensity",
+      "type": "choice",
+      "label": "Current session brightness",
+      "description": "Background tint, border and badge strength for the currently viewed session.",
+      "options": [
+        { "value": "subtle", "label": "Subtle (极淡)" },
+        { "value": "soft", "label": "Soft (柔和，默认)" },
+        { "value": "medium", "label": "Medium (适中)" },
+        { "value": "vivid", "label": "Vivid (醒目)" }
+      ],
+      "default": "soft"
+    },
+    {
+      "key": "backgroundColor",
+      "type": "color",
+      "label": "Background task color",
+      "description": "Color for sessions with a background command still running. Leave default to follow palette, or pick any custom color.",
+      "presets": ["#9E8FB8", "#8B84A8", "#7A93B2", "#68A19B", "#9A948C", "#A855F7"],
+      "default": ""
+    },
+    {
+      "key": "backgroundIntensity",
+      "type": "choice",
+      "label": "Background task brightness",
+      "description": "Independent tint & glow strength for background-command rows so they stay calmer than active runs.",
+      "options": [
+        { "value": "subtle", "label": "Subtle (极淡)" },
+        { "value": "soft", "label": "Soft (柔和，默认)" },
+        { "value": "follow", "label": "Follow global intensity (跟随全局强度)" }
+      ],
+      "default": "soft"
     },
     {
       "key": "showSummaryBar",

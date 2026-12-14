@@ -1,7 +1,7 @@
 // Recent Sessions: Codex-style flat chronologically sorted recent-activity view inside Claude Desktop.
 // Adds an alarm-clock entry button above .dframe-nav-scroll; clicking toggles a flat list of recent
-// sessions sorted by real React Fiber lastActivityAt timestamps, with a colored project tag pill
-// right after each session title.
+// sessions sorted by real React Fiber activity timestamps (lastActivityAt / lastWorkAtMs / updatedAtMs),
+// with a colored project tag pill right after each session title and frozen positional stability while browsing.
 function activate(api) {
   const { sidebar } = api;
   const DEFAULT_TIME_RANGE = api.settings.defaultTimeRange ?? "today";
@@ -19,14 +19,176 @@ function activate(api) {
     { id: "all", label: "全部" },
   ];
 
-  const STATUS_COLORS = {
-    failed: "#EF4444",
-    waiting: "#F59E0B",
-    running: "#38BDF8",
-    background: "#A855F7",
-    unread: "#22C55E",
-    idle: "#94A3B8",
+  const SSG_PALETTES = {
+    traffic: {
+      failed: "#EF4444",
+      waiting: "#F59E0B",
+      running: "#38BDF8",
+      background: "#9E8FB8",
+      unread: "#22C55E",
+      idle: "#94A3B8",
+    },
+    claude: {
+      failed: "#E05252",
+      waiting: "#EAB308",
+      running: "#D97757",
+      background: "#B48EAD",
+      unread: "#4ADE80",
+      idle: "#94A3B8",
+    },
+    neon: {
+      failed: "#FF3B6B",
+      waiting: "#FFD60A",
+      running: "#00D4FF",
+      background: "#C084FC",
+      unread: "#00E676",
+      idle: "#94A3B8",
+    },
+    soft: {
+      failed: "#F87171",
+      waiting: "#FBBF24",
+      running: "#60A5FA",
+      background: "#C4B5FD",
+      unread: "#6EE7B7",
+      idle: "#94A3B8",
+    },
   };
+
+  const RS_HEX_RE = /^#[0-9a-fA-F]{6}$/;
+  const RS_CUR_INTENSITIES = {
+    subtle: {
+      bg: 7, gradStart: 9, gradEnd: 3, bgLight: 6, hover: 11, hoverLight: 9,
+      activeBg: 10, activeHover: 14, barW: 2.5, barAlpha: 60, ring: 22, ringLight: 24,
+      shadow: 0, shadowLight: 0, solidBadge: false, badgeBg: 16, badgeBorder: 28, badgeTextMix: 68, badgeAlpha: 16,
+    },
+    soft: {
+      bg: 11, gradStart: 14, gradEnd: 6, bgLight: 9, hover: 16, hoverLight: 13,
+      activeBg: 14, activeHover: 19, barW: 3, barAlpha: 78, ring: 34, ringLight: 36,
+      shadow: 14, shadowLight: 10, solidBadge: false, badgeBg: 20, badgeBorder: 36, badgeTextMix: 78, badgeAlpha: 20,
+    },
+    medium: {
+      bg: 17, gradStart: 21, gradEnd: 10, bgLight: 14, hover: 23, hoverLight: 19,
+      activeBg: 20, activeHover: 26, barW: 3.5, barAlpha: 90, ring: 50, ringLight: 48,
+      shadow: 24, shadowLight: 18, solidBadge: true, badgeBg: 86, badgeBorder: 0, badgeTextMix: 0, badgeAlpha: 86,
+    },
+    vivid: {
+      bg: 25, gradStart: 30, gradEnd: 14, bgLight: 20, hover: 32, hoverLight: 26,
+      activeBg: 28, activeHover: 35, barW: 4, barAlpha: 100, ring: 68, ringLight: 62,
+      shadow: 36, shadowLight: 28, solidBadge: true, badgeBg: 100, badgeBorder: 0, badgeTextMix: 0, badgeAlpha: 100,
+    },
+  };
+  const RS_BG_INTENSITIES = {
+    subtle: { bg: 5, bgBreathe: 10, border: 16, barAlpha: 48, text: 14 },
+    soft: { bg: 8, bgBreathe: 15, border: 24, barAlpha: 66, text: 20 },
+    follow: { bg: 16, bgBreathe: 24, border: 36, barAlpha: 100, text: 30 },
+  };
+
+  function isLightHex(hex) {
+    const clean = String(hex || "").replace(/^#/, "");
+    if (clean.length !== 6) return false;
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.62;
+  }
+
+  function readSsgPrefs(themeOverride) {
+    const liveTheme = themeOverride || window.__cdmSsgTheme;
+    if (liveTheme && liveTheme.colors && liveTheme.curAccent) {
+      return {
+        colors: { ...SSG_PALETTES.traffic, ...liveTheme.colors },
+        staleMinutes: Number.isFinite(Number(liveTheme.staleMinutes)) ? Number(liveTheme.staleMinutes) : 15,
+        curAccent: RS_HEX_RE.test(liveTheme.curAccent) ? liveTheme.curAccent : "#8D96A5",
+        curLevel: { ...RS_CUR_INTENSITIES.soft, ...(liveTheme.curLevel || {}) },
+        curIsLight: Boolean(liveTheme.curIsLight),
+        bgLevel: { ...RS_BG_INTENSITIES.soft, ...(liveTheme.bgLevel || {}) },
+      };
+    }
+    try {
+      const raw = JSON.parse(localStorage.getItem("cdm:session-status-glow:live-settings") || "null");
+      const s = raw?.settings || {};
+      const paletteName = s.palette && SSG_PALETTES[s.palette] ? s.palette : "traffic";
+      const colors = { ...SSG_PALETTES[paletteName] };
+      const rawBg = String(s.backgroundColor ?? "").trim();
+      if (RS_HEX_RE.test(rawBg)) colors.background = rawBg;
+      const staleMin = Number(s.staleMinutes ?? 15);
+      const rawCur = String(s.currentSessionColor ?? "").trim();
+      const curAccent = RS_HEX_RE.test(rawCur) ? rawCur : "#8D96A5";
+      const curLevel = RS_CUR_INTENSITIES[s.currentSessionIntensity] ?? RS_CUR_INTENSITIES.soft;
+      const bgLevel = RS_BG_INTENSITIES[s.backgroundIntensity] ?? RS_BG_INTENSITIES.soft;
+      return {
+        colors,
+        staleMinutes: Number.isFinite(staleMin) ? staleMin : 15,
+        curAccent,
+        curLevel,
+        curIsLight: isLightHex(curAccent),
+        bgLevel,
+      };
+    } catch {
+      return {
+        colors: { ...SSG_PALETTES.traffic },
+        staleMinutes: 15,
+        curAccent: "#8D96A5",
+        curLevel: RS_CUR_INTENSITIES.soft,
+        curIsLight: false,
+        bgLevel: RS_BG_INTENSITIES.soft,
+      };
+    }
+  }
+
+  let ssgPrefs = readSsgPrefs();
+  let STATUS_COLORS = ssgPrefs.colors;
+  let STALE_MINUTES = ssgPrefs.staleMinutes;
+  let CUR_ACCENT = ssgPrefs.curAccent;
+  let CUR_LEVEL = ssgPrefs.curLevel;
+  let CUR_IS_LIGHT = ssgPrefs.curIsLight;
+  let BG_LEVEL = ssgPrefs.bgLevel;
+
+  function applySsgThemeVars(el) {
+    if (!el) return;
+    const c = CUR_ACCENT;
+    const cl = CUR_LEVEL;
+    const bl = BG_LEVEL;
+    const isLight = el.getAttribute("data-theme") === "light";
+    const bgPct = isLight ? (cl.bgLight ?? cl.bg) : cl.bg;
+    const hoverPct = isLight ? (cl.hoverLight ?? cl.hover) : cl.hover;
+    const ringPct = isLight ? (cl.ringLight ?? cl.ring) : cl.ring;
+    const shadowPct = isLight ? (cl.shadowLight ?? cl.shadow) : cl.shadow;
+    el.style.setProperty("--rs-cur-accent", c);
+    el.style.setProperty("--rs-cur-bg", `color-mix(in srgb, ${c} ${bgPct}%, transparent)`);
+    el.style.setProperty("--rs-cur-bg-hover", `color-mix(in srgb, ${c} ${hoverPct}%, transparent)`);
+    el.style.setProperty(
+      "--rs-cur-grad",
+      `linear-gradient(95deg, color-mix(in srgb, ${c} ${cl.gradStart}%, transparent) 0%, color-mix(in srgb, ${c} ${cl.gradEnd}%, transparent) 100%)`
+    );
+    el.style.setProperty("--rs-cur-ring", `color-mix(in srgb, ${c} ${ringPct}%, transparent)`);
+    el.style.setProperty("--rs-cur-bar", `color-mix(in srgb, ${c} ${cl.barAlpha}%, transparent)`);
+    el.style.setProperty("--rs-cur-bar-w", `${cl.barW}px`);
+    el.style.setProperty("--rs-cur-active-bg-pct", `${cl.activeBg}%`);
+    el.style.setProperty("--rs-cur-active-hover-pct", `${cl.activeHover}%`);
+    el.style.setProperty(
+      "--rs-cur-shadow",
+      shadowPct > 0
+        ? `0 2px 10px -2px color-mix(in srgb, ${c} ${shadowPct}%, rgba(0, 0, 0, ${isLight ? 0.12 : 0.24}))`
+        : "none"
+    );
+    if (cl.solidBadge) {
+      el.style.setProperty("--rs-cur-pill-bg", `color-mix(in srgb, ${c} ${cl.badgeAlpha}%, transparent)`);
+      el.style.setProperty("--rs-cur-pill-fg", CUR_IS_LIGHT ? "#18181B" : "#FFFFFF");
+      el.style.setProperty("--rs-cur-pill-border", "transparent");
+    } else {
+      el.style.setProperty("--rs-cur-pill-bg", `color-mix(in srgb, ${c} ${cl.badgeBg}%, transparent)`);
+      el.style.setProperty("--rs-cur-pill-fg", `color-mix(in oklab, ${c} ${cl.badgeTextMix}%, currentColor)`);
+      el.style.setProperty("--rs-cur-pill-border", `color-mix(in srgb, ${c} ${cl.badgeBorder}%, transparent)`);
+    }
+    el.style.setProperty("--rs-bg-tint", `color-mix(in srgb, var(--rs-state-color) ${bl.bg}%, transparent)`);
+    el.style.setProperty("--rs-bg-tint-hover", `color-mix(in srgb, var(--rs-state-color) ${bl.bg + 5}%, transparent)`);
+    el.style.setProperty("--rs-bg-breathe", `color-mix(in srgb, var(--rs-state-color) ${bl.bgBreathe}%, transparent)`);
+    el.style.setProperty("--rs-bg-border", `color-mix(in srgb, var(--rs-state-color) ${bl.border}%, transparent)`);
+    el.style.setProperty("--rs-bg-bar", `color-mix(in srgb, var(--rs-state-color) ${bl.barAlpha}%, transparent)`);
+    el.style.setProperty("--rs-bg-text-mix", `${bl.text}%`);
+  }
+  const TIMED_STATES = new Set(["running", "background", "waiting"]);
   const STATUS_PRIORITY = {
     failed: 5,
     waiting: 4,
@@ -43,10 +205,24 @@ function activate(api) {
     unread: "未读",
     idle: "空闲",
   };
+  const STATUS_SHORT_LABELS = {
+    failed: "出错",
+    waiting: "等你",
+    running: "运行",
+    background: "后台",
+    unread: "未读",
+    idle: "",
+  };
   const FALLBACK_PALETTE = [
     "#38BDF8", "#A855F7", "#F59E0B", "#10B981", "#F43F5E",
     "#6366F1", "#14B8A6", "#EC4899", "#84CC16", "#FB923C",
   ];
+  const GENERIC_SECTION_LABELS = new Set([
+    "recents", "recent", "pinned", "sessions", "all", "ungrouped",
+    "everything else", "no folder", "other", "others", "today", "yesterday", "older",
+    "最近", "置顶", "会话", "全部", "无分组", "其他", "无文件夹", "今天", "昨天", "更早",
+  ]);
+  const LEADING_EMOJI = /^[^\p{L}\p{N}]+/u;
 
   // ---- Shortcut parser (same convention as Session Status Glow & Topic Board) ----
   const CODE_LABELS = {
@@ -87,23 +263,51 @@ function activate(api) {
   const PARSED_SHORTCUT = parseShortcut(TOGGLE_SHORTCUT);
   const SHORTCUT_LABEL = PARSED_SHORTCUT?.label || "";
 
-  // ---- Persistent activity fallback cache ----
-  const persisted = api.storage.get("cache") || {};
+  // ---- Persistent fallback cache (v2: never written on click/selection; purge legacy poisoned v1 cache) ----
+  try {
+    localStorage.removeItem("cdm:recent-sessions:cache");
+  } catch {
+    // ignore storage errors
+  }
+  const persisted = api.storage.get("cacheV2") || {};
   const activityCache = persisted.activity && typeof persisted.activity === "object"
     ? { ...persisted.activity }
     : {};
   let cacheDirty = false;
+  const prevStateByKey = new Map();
+  const localStateSince = new Map();
+
+  function readSsgStateSince() {
+    try {
+      const raw = JSON.parse(localStorage.getItem("cdm:session-status-glow:stateSince") || "null");
+      return raw && typeof raw === "object" ? raw : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function formatElapsedMs(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    if (sec < 10) return "";
+    if (sec < 60) return `${sec}s`;
+    const min = Math.floor(sec / 60);
+    if (min < 60) return `${min}m`;
+    const hr = Math.floor(min / 60);
+    const rem = min % 60;
+    return rem > 0 ? `${hr}h${rem}m` : `${hr}h`;
+  }
 
   function flushCache() {
     if (!cacheDirty) return;
     cacheDirty = false;
     const entries = Object.entries(activityCache)
-      .sort((a, b) => (b[1] || 0) - (a[1] || 0))
+      .filter(([, ts]) => typeof ts === "number" && Number.isFinite(ts) && ts > 1_000_000_000_000)
+      .sort((a, b) => b[1] - a[1])
       .slice(0, 300);
-    api.storage.set("cache", { activity: Object.fromEntries(entries) });
+    api.storage.set("cacheV2", { activity: Object.fromEntries(entries) });
   }
 
-  // ---- Alarm Clock SVG icon ----
+  // ---- Icons ----
   const ALARM_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     + '<circle cx="12" cy="13" r="8"/>'
     + '<path d="M12 9v4l2.5 1.5"/>'
@@ -111,6 +315,19 @@ function activate(api) {
     + '<path d="m22 6-3-3"/>'
     + '<path d="M6.38 18.7 4 21"/>'
     + '<path d="M17.64 18.67 20 21"/>'
+    + "</svg>";
+
+  const REFRESH_SVG = '<svg viewBox="0 0 24 24" width="11.5" height="11.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>'
+    + '<path d="M3 3v5h5"/>'
+    + '<path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>'
+    + '<path d="M16 16h5v5"/>'
+    + "</svg>";
+
+  const LOCATE_SVG = '<svg viewBox="0 0 24 24" width="11.5" height="11.5" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<circle cx="12" cy="12" r="7"/>'
+    + '<circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>'
+    + '<path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>'
     + "</svg>";
 
   // ---- Styles ----
@@ -174,6 +391,25 @@ function activate(api) {
       padding: 4px 6px 14px;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", system-ui, sans-serif;
       color: var(--cds-text-primary, currentColor);
+      --rs-cur-accent: ${CUR_ACCENT};
+      --rs-cur-bg: color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.bg}%, transparent);
+      --rs-cur-bg-hover: color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.hover}%, transparent);
+      --rs-cur-grad: linear-gradient(95deg, color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.gradStart}%, transparent) 0%, color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.gradEnd}%, transparent) 100%);
+      --rs-cur-ring: color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.ring}%, transparent);
+      --rs-cur-bar: color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.barAlpha}%, transparent);
+      --rs-cur-bar-w: ${CUR_LEVEL.barW}px;
+      --rs-cur-active-bg-pct: ${CUR_LEVEL.activeBg}%;
+      --rs-cur-active-hover-pct: ${CUR_LEVEL.activeHover}%;
+      --rs-cur-pill-bg: ${CUR_LEVEL.solidBadge ? `color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.badgeAlpha}%, transparent)` : `color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.badgeBg}%, transparent)`};
+      --rs-cur-pill-fg: ${CUR_LEVEL.solidBadge ? (CUR_IS_LIGHT ? "#18181B" : "#FFFFFF") : `color-mix(in oklab, ${CUR_ACCENT} ${CUR_LEVEL.badgeTextMix}%, currentColor)`};
+      --rs-cur-pill-border: ${CUR_LEVEL.solidBadge ? "transparent" : `color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.badgeBorder}%, transparent)`};
+      --rs-cur-shadow: ${CUR_LEVEL.shadow > 0 ? `0 2px 10px -2px color-mix(in srgb, ${CUR_ACCENT} ${CUR_LEVEL.shadow}%, rgba(0, 0, 0, 0.24))` : "none"};
+      --rs-bg-tint: color-mix(in srgb, var(--rs-state-color) ${BG_LEVEL.bg}%, transparent);
+      --rs-bg-tint-hover: color-mix(in srgb, var(--rs-state-color) ${BG_LEVEL.bg + 5}%, transparent);
+      --rs-bg-breathe: color-mix(in srgb, var(--rs-state-color) ${BG_LEVEL.bgBreathe}%, transparent);
+      --rs-bg-border: color-mix(in srgb, var(--rs-state-color) ${BG_LEVEL.border}%, transparent);
+      --rs-bg-bar: color-mix(in srgb, var(--rs-state-color) ${BG_LEVEL.barAlpha}%, transparent);
+      --rs-bg-text-mix: ${BG_LEVEL.text}%;
     }
 
     /* Overlay mode */
@@ -208,7 +444,7 @@ function activate(api) {
       padding: 2px 2px 6px;
     }
     .rs-toolbar-top {
-      display: flex; align-items: center; gap: 5px;
+      display: flex; align-items: center; gap: 4px;
     }
     .rs-search {
       flex: 1; min-width: 0;
@@ -223,6 +459,34 @@ function activate(api) {
       background: color-mix(in srgb, currentColor 7%, transparent);
     }
     .rs-search::placeholder { opacity: 0.5; color: inherit; }
+
+    .rs-refresh, .rs-locate {
+      all: unset; box-sizing: border-box; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+      flex-shrink: 0; height: 24px; min-width: 24px; padding: 0 6px;
+      border-radius: 6px; font-size: 10px; font-weight: 600;
+      color: inherit; opacity: 0.7;
+      background: color-mix(in srgb, currentColor 6%, transparent);
+      border: 1px solid transparent;
+      transition: background-color 120ms ease, opacity 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .rs-refresh:hover, .rs-locate:hover { opacity: 1; background: color-mix(in srgb, currentColor 13%, transparent); }
+    .rs-locate[data-has-current="0"] { opacity: 0.32; cursor: default; pointer-events: none; }
+    .rs-locate[data-state]:not([data-state="idle"]) {
+      opacity: 0.95;
+      color: var(--rs-loc-color, currentColor);
+      background: color-mix(in srgb, var(--rs-loc-color, currentColor) 14%, transparent);
+      border-color: color-mix(in srgb, var(--rs-loc-color, currentColor) 34%, transparent);
+    }
+    .rs-refresh[data-has-updates="1"] {
+      opacity: 1;
+      color: #F59E0B;
+      background: color-mix(in srgb, #F59E0B 16%, transparent);
+      border-color: color-mix(in srgb, #F59E0B 40%, transparent);
+    }
+    .rs-refresh[data-has-updates="1"]:hover {
+      background: color-mix(in srgb, #F59E0B 24%, transparent);
+    }
 
     .rs-toolbar-pills {
       display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
@@ -261,6 +525,7 @@ function activate(api) {
     .rs-empty-btn:hover { background: color-mix(in srgb, #F59E0B 24%, transparent); }
     .rs-pill {
       all: unset; box-sizing: border-box; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
       padding: 2.5px 7px; border-radius: 999px;
       font-size: 10.5px; font-weight: 500;
       color: inherit; opacity: 0.72;
@@ -275,59 +540,180 @@ function activate(api) {
       background: color-mix(in srgb, #F59E0B 16%, transparent);
       border-color: color-mix(in srgb, #F59E0B 38%, transparent);
     }
+    .rs-pill-badge {
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: 9.5px; font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      color: var(--rs-pill-accent, #38BDF8);
+    }
+    .rs-pill-badge i {
+      width: 5px; height: 5px; border-radius: 50%;
+      background: var(--rs-pill-accent, #38BDF8);
+      display: block;
+    }
     .rs-close {
       all: unset; box-sizing: border-box; cursor: pointer;
-      margin-left: auto;
-      padding: 2.5px 7px; border-radius: 6px;
-      font-size: 10.5px; opacity: 0.68;
+      flex-shrink: 0; height: 24px;
+      padding: 0 7px; border-radius: 6px;
+      display: inline-flex; align-items: center;
+      font-size: 10.5px; opacity: 0.7;
       background: color-mix(in srgb, currentColor 6%, transparent);
     }
     .rs-close:hover { opacity: 1; background: color-mix(in srgb, currentColor 13%, transparent); }
 
+    /* Compact pinned strip shown only when the currently viewed session is outside the visible list */
+    .rs-current-bar {
+      all: unset; box-sizing: border-box; cursor: pointer;
+      display: flex; align-items: center; gap: 5px;
+      width: 100%; padding: 5px 8px; border-radius: 8px;
+      text-align: left; color: inherit;
+      background: var(--rs-cur-bg);
+      border: 1px solid var(--rs-cur-ring);
+      box-shadow: inset 3px 0 0 var(--rs-cur-strip-accent, var(--rs-cur-bar));
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    .rs-current-bar:hover { background: var(--rs-cur-bg-hover); }
+    .rs-current-bar[hidden] { display: none !important; }
+    .rs-current-bar .rs-cb-title {
+      flex: 1 1 0; min-width: 0;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 11.5px; font-weight: 600;
+    }
+    .rs-current-bar .rs-cb-go {
+      flex-shrink: 0; font-size: 10px; font-weight: 500; opacity: 0.72;
+    }
+
     /* Session list */
     .rs-list {
-      display: flex; flex-direction: column; gap: 2px;
+      display: flex; flex-direction: column; gap: 2.5px;
     }
     .rs-row {
       all: unset; box-sizing: border-box; cursor: pointer;
-      display: flex; align-items: center; gap: 6px;
+      position: relative;
+      display: flex; align-items: center; gap: 5px;
       width: 100%; padding: 6px 8px; border-radius: 8px;
       border: 1px solid transparent;
       color: inherit; text-align: left;
-      transition: background-color 110ms ease, border-color 110ms ease;
+      transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
     }
     .rs-row:hover {
-      background: color-mix(in srgb, currentColor 7%, transparent);
-    }
-    .rs-row[data-selected="1"] {
-      background: color-mix(in srgb, #F59E0B 14%, transparent);
-      border-color: color-mix(in srgb, #F59E0B 34%, transparent);
-    }
-    .rs-row[data-state="running"] {
-      background: color-mix(in srgb, #38BDF8 9%, transparent);
-    }
-    .rs-row[data-state="waiting"] {
-      background: color-mix(in srgb, #F59E0B 10%, transparent);
-    }
-    .rs-row[data-state="failed"] {
-      background: color-mix(in srgb, #EF4444 10%, transparent);
-    }
-    .rs-row[data-state="unread"] {
-      background: color-mix(in srgb, #22C55E 8%, transparent);
-    }
-    .rs-row[data-state="background"] {
-      background: color-mix(in srgb, #A855F7 9%, transparent);
+      background-color: color-mix(in srgb, currentColor 7%, transparent);
     }
 
+    /* Axis 1 — Live activity status: vivid color bar + noticeable status tint + subtle motion */
+    .rs-row[data-state]:not([data-state="idle"]) {
+      background-color: color-mix(in srgb, var(--rs-state-color) 18%, transparent);
+      border-color: color-mix(in srgb, var(--rs-state-color) 38%, transparent);
+      box-shadow: inset 3px 0 0 var(--rs-state-color);
+    }
+    .rs-row[data-state]:not([data-state="idle"]):hover {
+      background-color: color-mix(in srgb, var(--rs-state-color) 24%, transparent);
+    }
+    /* Calmer independent strength for background-command rows */
+    .rs-row[data-state="background"] {
+      background-color: var(--rs-bg-tint);
+      border-color: var(--rs-bg-border);
+      box-shadow: inset 3px 0 0 var(--rs-bg-bar);
+    }
+    .rs-row[data-state="background"]:hover {
+      background-color: var(--rs-bg-tint-hover);
+    }
+    .rs-row[data-state="background"] .rs-title {
+      color: color-mix(in oklab, var(--rs-state-color) var(--rs-bg-text-mix, 20%), currentColor);
+    }
+    .rs-row[data-state="running"] {
+      background-image: linear-gradient(
+        105deg,
+        transparent 30%,
+        color-mix(in srgb, var(--rs-state-color) 28%, transparent) 50%,
+        transparent 70%
+      );
+      background-size: 240% 100%;
+      background-repeat: no-repeat;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .rs-row[data-state="running"] {
+        animation: rs-shimmer 2.4s linear infinite;
+      }
+      .rs-row[data-state="waiting"] {
+        animation: rs-wait-pulse 2.4s ease-in-out infinite;
+      }
+      .rs-row[data-state="background"] {
+        animation: rs-bg-breathe 2.8s ease-in-out infinite;
+      }
+    }
+    @keyframes rs-shimmer {
+      from { background-position: 160% 0; }
+      to   { background-position: -60% 0; }
+    }
+    @keyframes rs-wait-pulse {
+      50% {
+        border-color: color-mix(in srgb, var(--rs-state-color) 72%, transparent);
+        box-shadow: inset 3px 0 0 var(--rs-state-color),
+                    0 0 10px color-mix(in srgb, var(--rs-state-color) 32%, transparent);
+      }
+    }
+    @keyframes rs-bg-breathe {
+      50% {
+        background-color: var(--rs-bg-breathe);
+      }
+    }
+    @keyframes rs-jump-flash {
+      0% { box-shadow: 0 0 0 2px var(--rs-state-color, var(--rs-cur-bar)), 0 0 16px color-mix(in srgb, var(--rs-state-color, var(--rs-cur-bar)) 65%, transparent); }
+      100% { box-shadow: 0 0 0 0 transparent; }
+    }
+    .rs-row[data-rs-flash="1"] {
+      animation: rs-jump-flash 1.1s ease-out !important;
+    }
+
+    /* Axis 2 — Currently viewed session ("在看"): configurable background hue + calm focus framing */
+    .rs-row[data-selected="1"][data-state="idle"] {
+      background-color: var(--rs-cur-bg);
+      background-image: var(--rs-cur-grad);
+      border-color: var(--rs-cur-ring);
+      box-shadow: inset var(--rs-cur-bar-w, 3px) 0 0 var(--rs-cur-bar), var(--rs-cur-shadow);
+    }
+    .rs-row[data-selected="1"][data-state="idle"]:hover {
+      background-color: var(--rs-cur-bg-hover);
+    }
+    .rs-row[data-selected="1"]:not([data-state="idle"]) {
+      background-color: color-mix(in srgb, var(--rs-cur-accent) var(--rs-cur-active-bg-pct, 14%), color-mix(in srgb, var(--rs-state-color) 12%, transparent));
+      border-color: var(--rs-cur-ring);
+      box-shadow: inset var(--rs-cur-bar-w, 3px) 0 0 var(--rs-cur-bar), var(--rs-cur-shadow);
+    }
+    .rs-row[data-selected="1"]:not([data-state="idle"]):hover {
+      background-color: color-mix(in srgb, var(--rs-cur-accent) var(--rs-cur-active-hover-pct, 19%), color-mix(in srgb, var(--rs-state-color) 12%, transparent));
+    }
+
+    /* Fixed-width leading slot so selecting/deselecting never shifts title alignment */
+    .rs-lead {
+      width: 10px; height: 12px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
     .rs-dot {
       width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
-      background: var(--rs-dot, #94A3B8);
+      background: var(--rs-state-color, #94A3B8);
     }
-    .rs-row[data-state="idle"] .rs-dot { opacity: 0.35; }
+    .rs-row[data-state="idle"] .rs-dot { opacity: 0.32; }
     .rs-row[data-state="running"] .rs-dot,
-    .rs-row[data-state="waiting"] .rs-dot {
-      box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--rs-dot) 28%, transparent);
+    .rs-row[data-state="waiting"] .rs-dot,
+    .rs-row[data-state="background"] .rs-dot {
+      box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--rs-state-color) 28%, transparent);
       animation: rs-dot-pulse 1.8s ease-in-out infinite;
+    }
+    .rs-caret {
+      display: none;
+      width: 0; height: 0;
+      border-top: 4px solid transparent;
+      border-bottom: 4px solid transparent;
+      border-left: 6.5px solid var(--rs-cur-bar);
+    }
+    .rs-row[data-selected="1"] .rs-dot { display: none; }
+    .rs-row[data-selected="1"] .rs-caret { display: block; }
+    .rs-row[data-selected="1"]:not([data-state="idle"]) .rs-caret {
+      border-left-color: var(--rs-state-color);
+      filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rs-state-color) 80%, transparent));
     }
     @keyframes rs-dot-pulse {
       0%, 100% { transform: scale(1); opacity: 1; }
@@ -335,29 +721,80 @@ function activate(api) {
     }
 
     .rs-main {
-      display: flex; align-items: center; gap: 5px;
-      flex: 1; min-width: 0;
+      display: flex; align-items: center; gap: 4.5px;
+      flex: 1 1 0; min-width: 0;
     }
     .rs-title {
-      flex: 0 1 auto; min-width: 0;
+      flex: 1 1 0; min-width: 58px;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       font-size: 12.5px; line-height: 1.3; font-weight: 450;
     }
-    .rs-row[data-selected="1"] .rs-title { font-weight: 600; }
+    .rs-row[data-state]:not([data-state="idle"]) .rs-title {
+      color: color-mix(in oklab, var(--rs-state-color) 30%, currentColor);
+      font-weight: 520;
+    }
+    .rs-row[data-selected="1"] .rs-title {
+      font-weight: 650;
+      color: var(--cds-text-primary, currentColor);
+    }
 
     /* Project tag pill directly after session title */
     .rs-proj {
-      flex: 0 0 auto; max-width: 96px;
+      flex: 0 1 auto; max-width: 66px;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-      padding: 1px 5.5px; border-radius: 5px;
-      font-size: 10px; line-height: 1.45; font-weight: 500;
+      padding: 0.5px 4.5px; border-radius: 4.5px;
+      font-size: 9.5px; line-height: 1.45; font-weight: 500;
       color: color-mix(in srgb, var(--rs-proj-color, #94A3B8) 88%, currentColor);
-      background: color-mix(in srgb, var(--rs-proj-color, #94A3B8) 16%, transparent);
-      border: 1px solid color-mix(in srgb, var(--rs-proj-color, #94A3B8) 32%, transparent);
+      background: color-mix(in srgb, var(--rs-proj-color, #94A3B8) 15%, transparent);
+      border: 1px solid color-mix(in srgb, var(--rs-proj-color, #94A3B8) 30%, transparent);
+    }
+    .rs-row[data-selected="1"]:not([data-state="idle"]) .rs-proj {
+      max-width: 50px;
+    }
+
+    /* Right-side compact status + "在看" + time cluster */
+    .rs-tail {
+      flex: 0 0 auto;
+      display: inline-flex; align-items: center; gap: 3.5px;
+    }
+    .rs-cur {
+      display: none;
+      padding: 1px 4.5px; border-radius: 4px;
+      font-size: 9px; line-height: 1.35; font-weight: 700;
+      letter-spacing: 0.01em; white-space: nowrap;
+      background: var(--rs-cur-pill-bg);
+      color: var(--rs-cur-pill-fg);
+      border: 1px solid var(--rs-cur-pill-border, transparent);
+    }
+    .rs-row[data-selected="1"] .rs-cur,
+    .rs-current-bar .rs-cur {
+      display: inline-flex; align-items: center;
+    }
+    .rs-status {
+      display: none;
+      padding: 1px 5px; border-radius: 4.5px;
+      font-size: 9.5px; line-height: 1.35; font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      color: color-mix(in oklab, var(--rs-state-color) 85%, currentColor);
+      background: color-mix(in srgb, var(--rs-state-color) 18%, transparent);
+      border: 1px solid color-mix(in srgb, var(--rs-state-color) 36%, transparent);
+    }
+    .rs-status[data-show="1"] { display: inline-flex; align-items: center; }
+    .rs-status[data-stale="1"] {
+      color: #F59E0B;
+      background: color-mix(in srgb, #F59E0B 20%, transparent);
+      border-color: color-mix(in srgb, #F59E0B 50%, transparent);
+      animation: rs-stale-blink 2s ease-in-out infinite;
+    }
+    @keyframes rs-stale-blink {
+      0%, 100% { opacity: 1; }
+      50%      { opacity: 0.55; }
     }
 
     .rs-time {
-      flex: 0 0 auto; margin-left: auto;
+      flex: 0 0 auto;
       font-size: 10px; opacity: 0.56;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-variant-numeric: tabular-nums;
@@ -379,22 +816,39 @@ function activate(api) {
     }
   `);
 
-  // ---- State ----
+  // ---- View State ----
   let isOpen = false;
   let timeRange = TIME_RANGES.some((r) => r.id === DEFAULT_TIME_RANGE) ? DEFAULT_TIME_RANGE : "today";
   let filterMode = "all"; // "all" | "active"
   let sortMode = DEFAULT_SORT; // "recent" | "active-first"
   let searchQuery = "";
+  let isComposing = false;
   let expandedLimit = false;
+
+  // Frozen positional order while browsing so clicking or background updates NEVER jump rows
+  let frozenKeys = [];
+  let frozenSet = new Set();
+  let frozenTsByKey = new Map();
+  let lastSnapshotTotalSessions = 0;
+  let pendingDriftCount = 0;
+  let optimisticSelectedKey = "";
+  let optimisticSelectedUntil = 0;
+
   let entryEl = null;
   let panelEl = null;
   let overlayEl = null;
   let listEl = null;
   let searchEl = null;
+  let locateBtnEl = null;
+  let refreshBtnEl = null;
+  let currentBarEl = null;
   let rangeBarEl = null;
   let pillsEl = null;
+  let activeFilterBadgeEl = null;
   let countEl = null;
-  let lastListSig = "";
+  let moreBtnEl = null;
+  let emptyEl = null;
+  const rowNodeMap = new Map(); // key -> { btn, titleSpan, tagSpan, curSpan, statusSpan, timeSpan }
   let lastEntrySig = "";
 
   function rangeCutoff(rangeId, now) {
@@ -413,7 +867,7 @@ function activate(api) {
     return item.ts >= cutoff;
   }
 
-  // ---- React Fiber timestamp extraction ----
+  // ---- React Fiber metadata & real timestamp extraction ----
   function fiberOf(el) {
     if (!el) return null;
     for (const key of Object.keys(el)) {
@@ -423,124 +877,256 @@ function activate(api) {
   }
 
   function parseEpochMs(val) {
-    if (typeof val === "number" && Number.isFinite(val) && val > 0) {
-      return val < 1e12 ? val * 1000 : val;
+    if (typeof val === "number" && Number.isFinite(val)) {
+      if (val > 1_000_000_000 && val < 100_000_000_000) return val * 1000;
+      if (val >= 1_000_000_000_000 && val < 4_102_444_800_000) return val;
+      return 0;
     }
     if (typeof val === "string" && val.length >= 8) {
       const n = Number(val);
-      if (Number.isFinite(n) && n > 1e9) return n < 1e12 ? n * 1000 : n;
+      if (Number.isFinite(n)) return parseEpochMs(n);
       const parsed = Date.parse(val);
-      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      if (Number.isFinite(parsed) && parsed >= 1_000_000_000_000 && parsed < 4_102_444_800_000) return parsed;
     }
     return 0;
   }
 
+  function sessionIdOfKey(key) {
+    if (!key) return "";
+    const idx = key.indexOf(":");
+    return idx >= 0 ? key.slice(idx + 1) : key;
+  }
+
   function sessionIdOfRow(row) {
-    const key = row?.getAttribute?.("data-row-key") || "";
-    return key.startsWith("code:") ? key.slice(5) : key;
+    return sessionIdOfKey(row?.getAttribute?.("data-row-key") || "");
   }
 
-  function matchesSession(obj, sid) {
-    if (!obj || typeof obj !== "object") return false;
-    const id = obj.sessionId ?? obj.id ?? obj.rowKey ?? obj.key;
-    if (id === undefined || id === null) return true;
-    const s = String(id);
-    return !sid || s === sid || s === `code:${sid}` || s.endsWith(`:${sid}`);
-  }
-
-  function extractTimestamps(obj, sid) {
-    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
-    if (!("lastActivityAt" in obj || "updatedAt" in obj || "lastMessageAt" in obj || "createdAt" in obj)) {
-      return null;
-    }
-    if (!matchesSession(obj, sid)) return null;
-    const lastActivityAt = parseEpochMs(obj.lastActivityAt)
-      || parseEpochMs(obj.lastMessageAt)
-      || parseEpochMs(obj.updatedAt)
-      || parseEpochMs(obj.lastUpdatedAt)
-      || 0;
-    const createdAt = parseEpochMs(obj.createdAt) || 0;
-    if (!lastActivityAt && !createdAt) return null;
-    return {
-      ts: lastActivityAt || createdAt,
-      lastActivityAt,
-      createdAt,
-      source: lastActivityAt ? "lastActivityAt" : "createdAt",
-    };
-  }
-
-  function scanContainer(container, sid, best) {
-    if (!container || typeof container !== "object") return best;
-    const consider = (cand) => {
-      if (!cand) return;
-      if (cand.lastActivityAt && (!best || !best.lastActivityAt || cand.lastActivityAt > best.lastActivityAt)) {
-        best = cand;
-      } else if (!best && cand.ts) {
-        best = cand;
+  function matchesExplicitSessionId(obj, sid) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+    if (!sid) return true;
+    const ids = [obj.sessionId, obj.id, obj.uuid, obj.ref?.id, obj.rowKey, obj.key];
+    for (const raw of ids) {
+      if (raw === undefined || raw === null) continue;
+      const s = String(raw);
+      if (
+        s === sid
+        || s === `code:${sid}`
+        || s === `chat:${sid}`
+        || s === `cowork:${sid}`
+        || s.endsWith(`:${sid}`)
+      ) {
+        return true;
       }
-    };
-    consider(extractTimestamps(container, sid));
-    if (best?.lastActivityAt) return best;
-    for (const k of ["session", "item", "row", "entry", "data", "source", "model", "node", "_originalSession"]) {
+    }
+    return false;
+  }
+
+  function extractFromSessionObj(obj, sid, acc) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
+    if (!matchesExplicitSessionId(obj, sid)) return;
+
+    const orig = obj._originalSession && typeof obj._originalSession === "object" ? obj._originalSession : null;
+    const srcData = obj.source && typeof obj.source === "object" && obj.source.data && typeof obj.source.data === "object"
+      ? obj.source.data
+      : null;
+
+    // Prefer exact millisecond activity timestamps (updatedAtMs / timestamp / lastActivityAt),
+    // and combine with minute-floored lastWorkAtMs via max so mid-turn active sessions stay fresh
+    // while sessions active within the same minute break ties to the exact millisecond.
+    const exactCandidates = [
+      [1, "lastActivityAt", orig?.lastActivityAt],
+      [1, "lastActivityAt", obj.lastActivityAt],
+      [2, "updatedAtMs", obj.updatedAtMs],
+      [3, "lastMessageAt", obj.lastMessageAt],
+      [3, "lastMessageAt", orig?.lastMessageAt],
+      [4, "updatedAt", obj.updatedAt],
+      [4, "updated_at", obj.updated_at],
+      [4, "updated_at", orig?.updated_at],
+      [4, "lastUpdatedAt", obj.lastUpdatedAt],
+      [5, "timestamp", obj.timestamp],
+    ];
+    for (const [prio, source, raw] of exactCandidates) {
+      const ms = parseEpochMs(raw);
+      if (!ms) continue;
+      if (!acc.exactTs || prio < acc.exactPrio || (prio === acc.exactPrio && ms > acc.exactTs)) {
+        acc.exactTs = ms;
+        acc.exactPrio = prio;
+        acc.exactSource = source;
+      }
+    }
+
+    const workMs = parseEpochMs(obj.lastWorkAtMs);
+    if (workMs && workMs > acc.lastWorkTs) {
+      acc.lastWorkTs = workMs;
+    }
+
+    if (acc.exactTs || acc.lastWorkTs) {
+      if (acc.lastWorkTs > acc.exactTs) {
+        acc.activityTs = acc.lastWorkTs;
+        acc.activitySource = "lastWorkAtMs";
+      } else {
+        acc.activityTs = acc.exactTs;
+        acc.activitySource = acc.exactSource;
+      }
+    }
+
+    const createdCandidates = [
+      obj.createdAtMs,
+      obj.createdAt,
+      obj.created_at,
+      orig?.createdAt,
+      orig?.created_at,
+    ];
+    for (const raw of createdCandidates) {
+      const ms = parseEpochMs(raw);
+      if (ms && !acc.createdTs) {
+        acc.createdTs = ms;
+        break;
+      }
+    }
+
+    if (!acc.title) {
+      const t = typeof obj.title === "string" ? obj.title.trim()
+        : (typeof obj.name === "string" ? obj.name.trim()
+          : (typeof orig?.title === "string" ? orig.title.trim() : ""));
+      if (t) acc.title = t;
+    }
+    if (!acc.repoName && obj.repoInfo && typeof obj.repoInfo.name === "string" && obj.repoInfo.name.trim()) {
+      acc.repoName = obj.repoInfo.name.trim();
+    }
+    if (!acc.cwd) {
+      const cwd = (typeof obj.cwd === "string" && obj.cwd.trim())
+        || (typeof orig?.originCwd === "string" && orig.originCwd.trim())
+        || (typeof orig?.cwd === "string" && orig.cwd.trim())
+        || "";
+      if (cwd) acc.cwd = cwd;
+    }
+    if (obj.isScratchWorkspace === true || orig?.isScratchWorkspace === true) {
+      acc.isScratch = true;
+    }
+    if (!acc.lineageKind && typeof obj.lineageKind === "string" && obj.lineageKind) {
+      acc.lineageKind = obj.lineageKind;
+    }
+    if (obj.isArchived === true || orig?.isArchived === true) {
+      acc.isArchived = true;
+    }
+
+    // Live activity hints from React Fiber (backup when native row is hidden via display:none)
+    if (obj.hasError === true) acc.fiberFailed = true;
+    const live = typeof obj.liveStatus === "string" ? obj.liveStatus.toLowerCase() : "";
+    if (obj.hasPendingApproval === true || live === "needs_input" || live === "waiting" || live === "approval" || live === "question") {
+      acc.fiberWaiting = true;
+    }
+    if (obj.isRunning === true || obj.isResponding === true || live === "working" || live === "running") {
+      acc.fiberRunning = true;
+    }
+    if (obj.isUnread === true) acc.fiberUnread = true;
+    if (
+      obj.hasBackgroundActivity === true
+      || obj.hasBackgroundWork === true
+      || obj.wakesSoon === true
+      || (Array.isArray(obj.backgroundTasks) && obj.backgroundTasks.length > 0)
+      || (Array.isArray(obj.loops) && obj.loops.length > 0)
+    ) {
+      acc.fiberBackground = true;
+    }
+
+    if (srcData && srcData !== obj) {
+      extractFromSessionObj(srcData, sid, acc);
+    }
+    if (orig && orig !== obj && matchesExplicitSessionId(orig, sid)) {
+      extractFromSessionObj(orig, sid, acc);
+    }
+  }
+
+  function scanFiberContainer(container, sid, acc) {
+    if (!container || typeof container !== "object") return;
+    extractFromSessionObj(container, sid, acc);
+    for (const k of ["session", "data", "item", "row", "entry", "source", "model", "node", "_originalSession"]) {
       const child = container[k];
       if (!child || typeof child !== "object") continue;
-      consider(extractTimestamps(child, sid));
-      if (best?.lastActivityAt) return best;
+      extractFromSessionObj(child, sid, acc);
+      if (child.source?.data && typeof child.source.data === "object") {
+        extractFromSessionObj(child.source.data, sid, acc);
+      }
       if (child.data && typeof child.data === "object") {
-        consider(extractTimestamps(child.data, sid));
-        if (best?.lastActivityAt) return best;
+        extractFromSessionObj(child.data, sid, acc);
       }
       if (child.session && typeof child.session === "object") {
-        consider(extractTimestamps(child.session, sid));
-        if (best?.lastActivityAt) return best;
+        extractFromSessionObj(child.session, sid, acc);
+      }
+      if (child._originalSession && typeof child._originalSession === "object") {
+        extractFromSessionObj(child._originalSession, sid, acc);
       }
     }
-    return best;
   }
 
-  function readRowTimestamp(row) {
+  function readRowFiberMeta(row) {
     const sid = sessionIdOfRow(row);
+    const acc = {
+      exactTs: 0,
+      exactPrio: 99,
+      exactSource: "none",
+      lastWorkTs: 0,
+      activityTs: 0,
+      activitySource: "none",
+      createdTs: 0,
+      title: "",
+      repoName: "",
+      cwd: "",
+      isScratch: false,
+      lineageKind: "",
+      isArchived: false,
+      fiberFailed: false,
+      fiberWaiting: false,
+      fiberRunning: false,
+      fiberBackground: false,
+      fiberUnread: false,
+    };
     const startNodes = [row, row.querySelector?.("[data-row]"), row.querySelector?.("[data-row-main-button]")];
     const visited = new Set();
-    let best = null;
     for (const node of startNodes) {
       let fiber = fiberOf(node);
-      for (let depth = 0; fiber && depth < 32; depth++, fiber = fiber.return) {
+      for (let depth = 0; fiber && depth < 36; depth++, fiber = fiber.return) {
         if (visited.has(fiber)) break;
         visited.add(fiber);
-        best = scanContainer(fiber.memoizedProps, sid, best);
-        if (best?.lastActivityAt) return best;
+        scanFiberContainer(fiber.memoizedProps, sid, acc);
         let hook = fiber.memoizedState;
         for (let h = 0; hook && h < 20; h++, hook = hook.next) {
           const val = hook.memoizedState;
           if (!val || typeof val !== "object") continue;
-          best = scanContainer(val, sid, best);
-          if (best?.lastActivityAt) return best;
+          scanFiberContainer(val, sid, acc);
+        }
+        // Stop early once we have both exact activity timestamp + lastWorkAtMs + folder/title metadata
+        if (acc.exactTs && acc.exactPrio <= 2 && acc.lastWorkTs && acc.title && (acc.repoName || acc.cwd || acc.isScratch)) {
+          return acc;
         }
       }
     }
-    return best;
+    return acc;
   }
 
-  // ---- DOM helpers ----
-  function cleanRowTitle(row) {
-    const btn = row.querySelector("[data-row-main-button]");
-    if (!btn) return "";
-    let text = "";
-    const walk = (node) => {
-      if (node.nodeType === 3) {
-        text += node.nodeValue || "";
-        return;
-      }
-      if (node.nodeType !== 1) return;
-      if (node.hasAttribute("data-ssg-timer") || node.hasAttribute("data-cdm-timer")) return;
-      const cls = typeof node.className === "string" ? node.className : "";
-      if (/\bsr-only\b/.test(cls)) return;
-      for (const child of node.childNodes) walk(child);
-    };
-    walk(btn);
-    let cleaned = text
+  // ---- DOM & Project helpers ----
+  function querySidebarRows() {
+    const codeRows = sidebar.rows();
+    if (codeRows.length > 0) return codeRows;
+    return [...document.querySelectorAll('[data-row-key^="chat:"], [data-row-key^="cowork:"]')];
+  }
+
+  function findLiveRowByKey(key) {
+    const rows = querySidebarRows();
+    for (const r of rows) {
+      if (r.hasAttribute("data-row-deleting") || r.hasAttribute("data-second-row")) continue;
+      if (r.getAttribute("data-row-key") === key) return r;
+    }
+    return null;
+  }
+
+  function cleanTitleText(raw) {
+    if (!raw) return "";
+    let cleaned = String(raw)
       .replace(/\s*Forked from\b[\s\S]*$/i, "")
+      .replace(/\s*Started (?:by Claude|from a suggestion)\b[\s\S]*$/i, "")
       .replace(/\s*(Running|Awaiting input|Unread response|Waiting)\b.*$/i, "")
       .replace(/[-]/g, "")
       .replace(/\s+/g, " ")
@@ -553,26 +1139,126 @@ function activate(api) {
     return cleaned;
   }
 
+  function cleanRowTitle(row) {
+    const btn = row.querySelector("[data-row-main-button]");
+    if (!btn) return "";
+    let text = "";
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        text += node.nodeValue || "";
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.hasAttribute("data-ssg-timer") || node.hasAttribute("data-cdm-timer") || node.hasAttribute("data-ssg-meta")) return;
+      const cls = typeof node.className === "string" ? node.className : "";
+      if (/\bsr-only\b/.test(cls)) return;
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(btn);
+    return cleanTitleText(text);
+  }
+
+  function normalizeLabelKey(label) {
+    return String(label || "").replace(LEADING_EMOJI, "").trim().toLowerCase();
+  }
+
+  function isGenericSectionLabel(label) {
+    const norm = normalizeLabelKey(label);
+    return !norm || GENERIC_SECTION_LABELS.has(norm);
+  }
+
+  function projectNameFromCwd(cwd) {
+    if (!cwd) return "";
+    // Collapse worktree paths like /path/to/repo/.claude/worktrees/goofy-bouman -> /path/to/repo
+    const stripped = String(cwd)
+      .replace(/[\\/]\.claude[\\/]worktrees[\\/][^\\/]+.*$/, "")
+      .replace(/[\\/]+$/, "");
+    const parts = stripped.split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "";
+  }
+
   function hashColor(name) {
     let h = 0;
     for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
     return FALLBACK_PALETTE[Math.abs(h) % FALLBACK_PALETTE.length];
   }
 
-  function sectionAccent(section, projectName) {
-    if (section) {
-      const inline = section.style?.getPropertyValue("--ct-accent")?.trim();
-      if (inline) return inline;
-      const computed = getComputedStyle(section).getPropertyValue("--ct-accent").trim();
-      if (computed) return computed;
+  function buildColorTabsMap() {
+    const map = new Map();
+    try {
+      const saved = JSON.parse(localStorage.getItem("cdm:color-tabs:projects") || "null");
+      if (saved && typeof saved === "object") {
+        for (const [name, cfg] of Object.entries(saved)) {
+          if (cfg && typeof cfg.color === "string" && cfg.color) {
+            map.set(normalizeLabelKey(name), cfg.color);
+          }
+        }
+      }
+    } catch {
+      // ignore
     }
-    return projectName ? hashColor(projectName) : "#94A3B8";
+    for (const sec of document.querySelectorAll("[data-ct-section]")) {
+      const lbl = sidebar.label(sec);
+      if (!lbl) continue;
+      const color = sec.style?.getPropertyValue("--ct-accent")?.trim()
+        || getComputedStyle(sec).getPropertyValue("--ct-accent").trim();
+      if (color) map.set(normalizeLabelKey(lbl), color);
+    }
+    return map;
   }
 
-  function isRowSelected(row) {
-    if (row.getAttribute("data-selected") === "true" || row.getAttribute("aria-selected") === "true") return true;
-    const inner = row.querySelector('[data-selected="true"], [aria-current="page"], [aria-selected="true"]');
-    return Boolean(inner);
+  function resolveProjectInfo(row, meta, ctColors) {
+    const section = row.closest("[data-group-section]");
+    const secLabel = section ? sidebar.label(section).trim() : "";
+    if (!isGenericSectionLabel(secLabel)) {
+      const inline = section.style?.getPropertyValue("--ct-accent")?.trim();
+      const color = inline
+        || getComputedStyle(section).getPropertyValue("--ct-accent").trim()
+        || ctColors.get(normalizeLabelKey(secLabel))
+        || hashColor(secLabel);
+      return { project: secLabel, projectColor: color, projectSource: "section" };
+    }
+
+    if (meta.repoName && !isGenericSectionLabel(meta.repoName)) {
+      const color = ctColors.get(normalizeLabelKey(meta.repoName)) || hashColor(meta.repoName);
+      return { project: meta.repoName, projectColor: color, projectSource: "repoInfo" };
+    }
+
+    if (!meta.isScratch && meta.cwd) {
+      const base = projectNameFromCwd(meta.cwd);
+      if (base && !isGenericSectionLabel(base)) {
+        const color = ctColors.get(normalizeLabelKey(base)) || hashColor(base);
+        return { project: base, projectColor: color, projectSource: "cwd" };
+      }
+    }
+
+    if (meta.isScratch) {
+      return { project: "临时", projectColor: "#94A3B8", projectSource: "scratch" };
+    }
+
+    return { project: "", projectColor: "#94A3B8", projectSource: "none" };
+  }
+
+  function activeSessionIdFromUrl() {
+    const m = (location.pathname || "").match(/\/(?:epitaxy|code|chat|cowork)\/([^/?#]+)/);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  function hasSelectedAttr(el) {
+    if (!el) return false;
+    const v = el.getAttribute("data-selected");
+    if (v !== null && v !== "false" && v !== "0") return true;
+    if (el.getAttribute("aria-current") === "page") return true;
+    if (el.getAttribute("aria-selected") === "true") return true;
+    return false;
+  }
+
+  function isRowSelected(row, sid, urlSid) {
+    if (urlSid && sid && sid === urlSid) return true;
+    if (hasSelectedAttr(row)) return true;
+    const inner = row.querySelector("[data-row], [data-row-main-button]");
+    if (hasSelectedAttr(inner)) return true;
+    return Boolean(row.querySelector('[aria-current="page"], [data-selected="focused"], [data-selected="open"], [data-selected="true"], [aria-selected="true"]'));
   }
 
   function formatRelativeTime(ts, now) {
@@ -587,6 +1273,16 @@ function activate(api) {
     if (diffDay < 30) return `${diffDay}d`;
     const d = new Date(ts);
     return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  function formatExactTime(ts, now) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, "0");
+    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const startOfToday = rangeCutoff("today", now);
+    if (ts >= startOfToday) return hm;
+    return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
   }
 
   function detectDarkMode() {
@@ -605,57 +1301,106 @@ function activate(api) {
     return w > 120 && w < 520 ? w : 280;
   }
 
+  function resolveRowState(row, meta, selected) {
+    const domState = sidebar.rowState(row);
+    if (domState !== "idle") return domState;
+    if (meta.fiberFailed) return "failed";
+    if (meta.fiberWaiting) return "waiting";
+    if (meta.fiberRunning) return "running";
+    if (meta.fiberBackground) return "background";
+    if (!selected && meta.fiberUnread) return "unread";
+    return "idle";
+  }
+
   // ---- Collect & sort sessions ----
   function collectSessions() {
     const now = Date.now();
-    const rows = sidebar.rows();
+    const urlSid = activeSessionIdFromUrl();
+    const ctColors = buildColorTabsMap();
+    const ssgSince = readSsgStateSince();
+    const rows = querySidebarRows();
     const items = [];
-    let domIndex = 0;
+    const seenKeys = new Set();
+
+    if (optimisticSelectedKey && (now > optimisticSelectedUntil || (urlSid && sessionIdOfKey(optimisticSelectedKey) === urlSid))) {
+      optimisticSelectedKey = "";
+    }
 
     for (const row of rows) {
-      const key = row.getAttribute("data-row-key") || "";
-      if (!key) continue;
-      const title = cleanRowTitle(row) || "未命名会话";
-      const state = sidebar.rowState(row);
-      const selected = isRowSelected(row);
-      const section = row.closest("[data-group-section]");
-      const project = section ? sidebar.label(section) : "";
-      const projectColor = sectionAccent(section, project);
-      const fiberTs = readRowTimestamp(row);
-
-      let ts = fiberTs?.ts || 0;
-      let tsSource = fiberTs?.source || "none";
-
-      // Active running/waiting/background sessions are active right now
-      if (state === "running" || state === "waiting" || state === "background") {
-        ts = Math.max(ts, now);
-        if (tsSource !== "lastActivityAt") tsSource = "live-active";
-      } else if (state === "unread" || state === "failed" || selected) {
-        if (tsSource !== "lastActivityAt") {
-          activityCache[key] = Math.max(activityCache[key] || 0, now);
-          cacheDirty = true;
-          ts = Math.max(ts, activityCache[key]);
-          tsSource = "live-cache";
-        }
+      if (row.hasAttribute("data-row-deleting") || row.hasAttribute("data-second-row") || row.closest("[data-row-deleting]")) {
+        continue;
       }
-      if (!ts && activityCache[key]) {
-        ts = activityCache[key];
-        tsSource = "cache";
-      } else if (ts && (!activityCache[key] || ts > activityCache[key])) {
-        activityCache[key] = ts;
-        cacheDirty = true;
+      const key = row.getAttribute("data-row-key") || "";
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      const sid = sessionIdOfKey(key);
+      const domSelected = isRowSelected(row, sid, urlSid);
+      const selected = optimisticSelectedKey ? (key === optimisticSelectedKey) : domSelected;
+
+      const meta = readRowFiberMeta(row);
+      const state = resolveRowState(row, meta, selected);
+      const title = cleanTitleText(meta.title) || cleanRowTitle(row) || "未命名会话";
+      const { project, projectColor, projectSource } = resolveProjectInfo(row, meta, ctColors);
+
+      // Track live elapsed duration for timed states (reusing session-status-glow stateSince when present)
+      let elapsedMs = 0;
+      if (TIMED_STATES.has(state)) {
+        const sharedRec = ssgSince?.[key];
+        let since = sharedRec && sharedRec.state === state && typeof sharedRec.since === "number"
+          ? sharedRec.since
+          : 0;
+        const localRec = localStateSince.get(key);
+        if (!since) {
+          if (localRec && localRec.state === state) {
+            since = localRec.since;
+          } else {
+            since = now;
+            localStateSince.set(key, { state, since });
+          }
+        } else if (!localRec || localRec.state !== state || localRec.since !== since) {
+          localStateSince.set(key, { state, since });
+        }
+        elapsedMs = Math.max(0, now - since);
+      } else {
+        localStateSince.delete(key);
+      }
+
+      // Strictly use real activity timestamp; NEVER fabricate timestamps on selection/click.
+      let ts = meta.activityTs || 0;
+      let tsSource = meta.activityTs ? meta.activitySource : "none";
+
+      const prevState = prevStateByKey.get(key);
+      prevStateByKey.set(key, state);
+
+      if (!ts) {
+        // Fallback ONLY when Fiber genuinely lacks any activity timestamp field
+        if (state !== "idle" && (prevState !== state || !activityCache[key])) {
+          activityCache[key] = Math.max(activityCache[key] || 0, meta.createdTs || 0, now);
+          cacheDirty = true;
+        }
+        const cached = activityCache[key] || 0;
+        if (cached > (meta.createdTs || 0)) {
+          ts = cached;
+          tsSource = "state-cache";
+        } else if (meta.createdTs) {
+          ts = meta.createdTs;
+          tsSource = "createdAt";
+        }
       }
 
       items.push({
         key,
+        sid,
         title,
         state,
+        elapsedMs,
         selected,
         project,
         projectColor,
+        projectSource,
         ts,
         tsSource,
-        domIndex: domIndex++,
       });
     }
 
@@ -668,38 +1413,556 @@ function activate(api) {
         if (pa !== pb) return pb - pa;
       }
       if (a.ts !== b.ts) return b.ts - a.ts;
-      return a.domIndex - b.domIndex;
+      return a.key.localeCompare(b.key);
     });
 
-    return items;
+    return { items, rawRowCount: rows.length, now };
   }
 
+  function filterSessions(items, now) {
+    let filtered = items.filter((s) => inTimeRange(s, timeRange, now));
+    if (filterMode === "active") {
+      filtered = filtered.filter((s) => s.state !== "idle");
+    }
+    if (searchQuery) {
+      filtered = filtered.filter((s) =>
+        s.title.toLowerCase().includes(searchQuery) || s.project.toLowerCase().includes(searchQuery)
+      );
+    }
+    return filtered;
+  }
+
+  // ---- Navigation ----
   function jumpToSession(key) {
-    const row = sidebar.rows().find((r) => r.getAttribute("data-row-key") === key);
+    const row = findLiveRowByKey(key);
     if (!row) return;
-    const section = row.closest("[data-group-section]");
-    if (section) {
-      const toggle = section.querySelector("[data-group-toggle]");
-      if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-      if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
-        const more = section.querySelector("[data-ct-more]");
-        if (more && getComputedStyle(row).display === "none") more.click();
+
+    // Highlight immediately on frame 0 without touching row order
+    optimisticSelectedKey = key;
+    optimisticSelectedUntil = Date.now() + 900;
+    syncOpenPanelInPlace();
+
+    const mainBtn = row.querySelector("[data-row-main-button]");
+    if (VIEW_MODE === "overlay") {
+      const section = row.closest("[data-group-section]");
+      if (section) {
+        const toggle = section.querySelector("[data-group-toggle]");
+        if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+        if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
+          const more = section.querySelector("[data-ct-more]");
+          if (more && getComputedStyle(row).display === "none") more.click();
+        }
+      }
+      if (mainBtn) mainBtn.click();
+      else row.click();
+      closeView();
+      return;
+    }
+
+    // Inline mode: preserve .dframe-nav-scroll scroll position and don't expand hidden project blocks
+    const navScroll = document.querySelector(".dframe-nav-scroll");
+    const savedScrollTop = navScroll ? navScroll.scrollTop : 0;
+
+    if (mainBtn) mainBtn.click();
+    else row.click();
+
+    if (navScroll) {
+      navScroll.scrollTop = savedScrollTop;
+      requestAnimationFrame(() => {
+        if (isOpen && navScroll.isConnected) {
+          navScroll.scrollTop = savedScrollTop;
+          syncOpenPanelInPlace();
+        }
+      });
+    } else {
+      requestAnimationFrame(syncOpenPanelInPlace);
+    }
+  }
+
+  // ---- Row DOM construction & in-place keyed patching ----
+  function formatStatusBadge(item) {
+    if (item.state === "idle") return { text: "", stale: false };
+    const short = STATUS_SHORT_LABELS[item.state] || item.state;
+    let elapsed = "";
+    let stale = false;
+    if (TIMED_STATES.has(item.state) && item.elapsedMs > 0) {
+      elapsed = formatElapsedMs(item.elapsedMs);
+      if (STALE_MINUTES > 0 && (item.state === "running" || item.state === "background") && item.elapsedMs >= STALE_MINUTES * 60_000) {
+        stale = true;
+        if (elapsed) elapsed += "!";
       }
     }
-    const mainBtn = row.querySelector("[data-row-main-button]");
-    if (mainBtn) mainBtn.click();
-    if (VIEW_MODE === "overlay") closeView();
-    else {
-      lastListSig = "";
-      requestAnimationFrame(renderPanelList);
+    return { text: elapsed ? `${short} ${elapsed}` : short, stale };
+  }
+
+  function buildRowTooltip(item, rel, now) {
+    const parts = [];
+    if (item.selected) parts.push("【当前正在看】");
+    parts.push(item.title);
+    if (item.project) parts.push(`[${item.project}]`);
+    if (item.state !== "idle") {
+      const lbl = STATUS_LABELS[item.state] || item.state;
+      const elapsed = TIMED_STATES.has(item.state) && item.elapsedMs > 0 ? formatElapsedMs(item.elapsedMs) : "";
+      parts.push(elapsed ? `${lbl} (${elapsed})` : lbl);
+    }
+    const exact = formatExactTime(item.ts, now);
+    if (rel && exact) parts.push(`${rel} (${exact})`);
+    else if (rel || exact) parts.push(rel || exact);
+    return parts.join(" · ");
+  }
+
+  function createRowNode(key) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "rs-row";
+    btn.setAttribute("data-rs-key", key);
+
+    const lead = document.createElement("span");
+    lead.className = "rs-lead";
+    lead.setAttribute("aria-hidden", "true");
+    const dot = document.createElement("span");
+    dot.className = "rs-dot";
+    lead.appendChild(dot);
+    const caret = document.createElement("span");
+    caret.className = "rs-caret";
+    lead.appendChild(caret);
+    btn.appendChild(lead);
+
+    const main = document.createElement("span");
+    main.className = "rs-main";
+
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "rs-title";
+    main.appendChild(titleSpan);
+
+    let tagSpan = null;
+    if (SHOW_PROJECT_TAG) {
+      tagSpan = document.createElement("span");
+      tagSpan.className = "rs-proj";
+      main.appendChild(tagSpan);
+    }
+    btn.appendChild(main);
+
+    const tail = document.createElement("span");
+    tail.className = "rs-tail";
+
+    const curSpan = document.createElement("span");
+    curSpan.className = "rs-cur";
+    curSpan.textContent = "在看";
+    tail.appendChild(curSpan);
+
+    const statusSpan = document.createElement("span");
+    statusSpan.className = "rs-status";
+    tail.appendChild(statusSpan);
+
+    let timeSpan = null;
+    if (SHOW_RELATIVE_TIME) {
+      timeSpan = document.createElement("span");
+      timeSpan.className = "rs-time";
+      tail.appendChild(timeSpan);
+    }
+    btn.appendChild(tail);
+
+    return { btn, titleSpan, tagSpan, curSpan, statusSpan, timeSpan };
+  }
+
+  function patchRowNode(node, item, now) {
+    const { btn, titleSpan, tagSpan, statusSpan, timeSpan } = node;
+    if (btn.getAttribute("data-state") !== item.state) {
+      btn.setAttribute("data-state", item.state);
+    }
+    if (item.selected) {
+      if (btn.getAttribute("data-selected") !== "1") btn.setAttribute("data-selected", "1");
+    } else if (btn.hasAttribute("data-selected")) {
+      btn.removeAttribute("data-selected");
+    }
+
+    const stateColor = STATUS_COLORS[item.state] || STATUS_COLORS.idle;
+    if (btn.style.getPropertyValue("--rs-state-color") !== stateColor) {
+      btn.style.setProperty("--rs-state-color", stateColor);
+    }
+
+    if (titleSpan.textContent !== item.title) {
+      titleSpan.textContent = item.title;
+    }
+
+    if (tagSpan) {
+      const label = item.project || "无项目";
+      const color = item.project ? item.projectColor : "#94A3B8";
+      if (tagSpan.textContent !== label) tagSpan.textContent = label;
+      if (tagSpan.style.getPropertyValue("--rs-proj-color") !== color) {
+        tagSpan.style.setProperty("--rs-proj-color", color);
+      }
+    }
+
+    const badge = formatStatusBadge(item);
+    if (badge.text) {
+      if (statusSpan.textContent !== badge.text) statusSpan.textContent = badge.text;
+      if (statusSpan.getAttribute("data-show") !== "1") statusSpan.setAttribute("data-show", "1");
+      const staleVal = badge.stale ? "1" : "0";
+      if (statusSpan.getAttribute("data-stale") !== staleVal) statusSpan.setAttribute("data-stale", staleVal);
+    } else {
+      if (statusSpan.hasAttribute("data-show")) statusSpan.removeAttribute("data-show");
+      if (statusSpan.hasAttribute("data-stale")) statusSpan.removeAttribute("data-stale");
+    }
+
+    const rel = SHOW_RELATIVE_TIME ? formatRelativeTime(item.ts, now) : "";
+    if (timeSpan) {
+      if (timeSpan.textContent !== rel) timeSpan.textContent = rel;
+      // On active rows, the live status+elapsed badge replaces redundant "刚刚" to keep rows crisp
+      timeSpan.style.display = (!badge.text && rel) ? "" : "none";
+    }
+
+    const tip = buildRowTooltip(item, rel, now);
+    if (btn.title !== tip) btn.title = tip;
+  }
+
+  function flashRowNode(btn) {
+    if (!btn) return;
+    btn.removeAttribute("data-rs-flash");
+    void btn.offsetWidth;
+    btn.setAttribute("data-rs-flash", "1");
+    setTimeout(() => btn.removeAttribute("data-rs-flash"), 1150);
+  }
+
+  function locateCurrentSession() {
+    if (!isOpen || !listEl) return;
+    const { items, now } = collectSessions();
+    const cur = items.find((i) => i.selected);
+    if (!cur) return;
+
+    const existing = rowNodeMap.get(cur.key);
+    if (existing && existing.btn.isConnected) {
+      existing.btn.scrollIntoView({ behavior: "smooth", block: "center" });
+      flashRowNode(existing.btn);
+      return;
+    }
+
+    // Current session is outside the current filter/range/limit: widen only what's needed to reveal it
+    let needRebuild = false;
+    if (searchQuery) {
+      searchQuery = "";
+      if (searchEl) searchEl.value = "";
+      needRebuild = true;
+    }
+    if (filterMode === "active" && cur.state === "idle") {
+      filterMode = "all";
+      needRebuild = true;
+    }
+    if (!inTimeRange(cur, timeRange, now)) {
+      const nextRange = TIME_RANGES.find((r) => inTimeRange(cur, r.id, now))?.id || "all";
+      timeRange = nextRange;
+      needRebuild = true;
+    }
+
+    const willContainIdx = needRebuild
+      ? filterSessions(items, now).findIndex((s) => s.key === cur.key)
+      : frozenKeys.indexOf(cur.key);
+    if (willContainIdx >= MAX_ITEMS && !expandedLimit) {
+      expandedLimit = true;
+      needRebuild = true;
+    }
+
+    if (needRebuild) {
+      renderToolbarPills();
+      rebuildSnapshot(false);
+    } else {
+      syncOpenPanelInPlace();
+    }
+
+    requestAnimationFrame(() => {
+      const revealed = rowNodeMap.get(cur.key);
+      if (revealed && revealed.btn.isConnected) {
+        revealed.btn.scrollIntoView({ behavior: "smooth", block: "center" });
+        flashRowNode(revealed.btn);
+      }
+    });
+  }
+
+  function updateCurrentContext(items, visibleSet) {
+    const cur = items.find((i) => i.selected) || null;
+    let activeTotal = 0;
+    let topActiveState = "running";
+    let topActivePrio = 0;
+    for (const it of items) {
+      if (it.state !== "idle") {
+        activeTotal += 1;
+        const p = STATUS_PRIORITY[it.state] || 0;
+        if (p > topActivePrio) {
+          topActivePrio = p;
+          topActiveState = it.state;
+        }
+      }
+    }
+
+    // Live active-count indicator inside the "仅活跃" filter pill
+    if (activeFilterBadgeEl) {
+      if (activeTotal > 0) {
+        const accent = STATUS_COLORS[topActiveState] || STATUS_COLORS.running;
+        activeFilterBadgeEl.style.display = "";
+        activeFilterBadgeEl.style.setProperty("--rs-pill-accent", accent);
+        const numSpan = activeFilterBadgeEl.lastElementChild;
+        if (numSpan && numSpan.textContent !== String(activeTotal)) numSpan.textContent = String(activeTotal);
+      } else {
+        activeFilterBadgeEl.style.display = "none";
+      }
+    }
+
+    // Toolbar "定位当前" crosshair button
+    if (locateBtnEl) {
+      if (cur) {
+        const c = STATUS_COLORS[cur.state] || STATUS_COLORS.idle;
+        locateBtnEl.setAttribute("data-has-current", "1");
+        locateBtnEl.setAttribute("data-state", cur.state);
+        locateBtnEl.style.setProperty("--rs-loc-color", c);
+        locateBtnEl.title = `定位当前正在看的对话：${cur.title}`;
+      } else {
+        locateBtnEl.setAttribute("data-has-current", "0");
+        locateBtnEl.removeAttribute("data-state");
+        locateBtnEl.title = "当前未打开会话";
+      }
+    }
+
+    // Sticky "正在看" bar: shown ONLY when the currently viewed session is NOT in the visible rows
+    if (currentBarEl) {
+      if (cur && !visibleSet.has(cur.key)) {
+        const c = STATUS_COLORS[cur.state] || STATUS_COLORS.idle;
+        const badge = formatStatusBadge(cur);
+        currentBarEl.hidden = false;
+        currentBarEl.style.setProperty("--rs-state-color", c);
+        currentBarEl.style.setProperty("--rs-cur-strip-accent", cur.state !== "idle" ? c : "var(--rs-cur-bar)");
+        const titleEl = currentBarEl.querySelector(".rs-cb-title");
+        if (titleEl && titleEl.textContent !== cur.title) titleEl.textContent = cur.title;
+        const statusEl = currentBarEl.querySelector(".rs-status");
+        if (statusEl) {
+          if (badge.text) {
+            if (statusEl.textContent !== badge.text) statusEl.textContent = badge.text;
+            statusEl.setAttribute("data-show", "1");
+            statusEl.setAttribute("data-stale", badge.stale ? "1" : "0");
+          } else {
+            statusEl.removeAttribute("data-show");
+            statusEl.removeAttribute("data-stale");
+          }
+        }
+        currentBarEl.title = `当前正在看（不在当前筛选范围内）：${cur.title} · 点击定位`;
+      } else {
+        currentBarEl.hidden = true;
+      }
     }
   }
 
-  // ---- Build & render panel ----
+  function updateRefreshButton() {
+    if (!refreshBtnEl) return;
+    if (pendingDriftCount > 0) {
+      refreshBtnEl.setAttribute("data-has-updates", "1");
+      refreshBtnEl.innerHTML = `${REFRESH_SVG}<span>${pendingDriftCount}</span>`;
+      refreshBtnEl.title = `有 ${pendingDriftCount} 条对话有新动态，点击按最新时间重新排序`;
+    } else {
+      refreshBtnEl.removeAttribute("data-has-updates");
+      refreshBtnEl.innerHTML = REFRESH_SVG;
+      refreshBtnEl.title = "按最新活跃时间重新排序";
+    }
+  }
+
+  function renderEmptyState() {
+    if (!listEl) return;
+    for (const node of rowNodeMap.values()) node.btn.remove();
+    rowNodeMap.clear();
+    if (moreBtnEl) {
+      moreBtnEl.remove();
+      moreBtnEl = null;
+    }
+    if (!emptyEl) {
+      emptyEl = document.createElement("div");
+      emptyEl.className = "rs-empty";
+    }
+    emptyEl.innerHTML = "";
+    const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || "";
+    const msg = document.createElement("div");
+    msg.textContent = filterMode === "active"
+      ? `${rangeLabel}没有活跃中的会话`
+      : `${rangeLabel}没有匹配的对话`;
+    emptyEl.appendChild(msg);
+    if (timeRange !== "all") {
+      const nextRange = timeRange === "today" ? "7d" : "all";
+      const nextLabel = nextRange === "7d" ? "查看近 7 天" : "查看全部对话";
+      const fallbackBtn = document.createElement("button");
+      fallbackBtn.type = "button";
+      fallbackBtn.className = "rs-empty-btn";
+      fallbackBtn.textContent = nextLabel;
+      fallbackBtn.addEventListener("click", () => {
+        timeRange = nextRange;
+        expandedLimit = false;
+        renderToolbarPills();
+        rebuildSnapshot(true);
+      });
+      emptyEl.appendChild(fallbackBtn);
+    }
+    if (emptyEl.parentElement !== listEl) listEl.appendChild(emptyEl);
+  }
+
+  function reconcileVisibleRows(items, byKey, now) {
+    if (!listEl) return;
+    const totalCount = frozenKeys.length;
+    if (countEl) countEl.textContent = `${totalCount} 条`;
+
+    if (totalCount === 0) {
+      renderEmptyState();
+      updateCurrentContext(items, new Set());
+      return;
+    }
+
+    if (emptyEl) {
+      emptyEl.remove();
+      emptyEl = null;
+    }
+
+    const limit = expandedLimit ? totalCount : MAX_ITEMS;
+    const visibleKeys = frozenKeys.slice(0, limit);
+    const visibleSet = new Set(visibleKeys);
+
+    // Remove nodes no longer in visibleKeys
+    for (const [key, node] of rowNodeMap) {
+      if (!visibleSet.has(key)) {
+        node.btn.remove();
+        rowNodeMap.delete(key);
+      }
+    }
+
+    // Ensure nodes exist, are patched in place, and sit in exact frozenKeys order without wiping DOM
+    let cursor = listEl.firstElementChild;
+    for (const key of visibleKeys) {
+      const item = byKey.get(key);
+      if (!item) continue;
+      let node = rowNodeMap.get(key);
+      if (!node) {
+        node = createRowNode(key);
+        rowNodeMap.set(key, node);
+      }
+      patchRowNode(node, item, now);
+      if (cursor !== node.btn) {
+        listEl.insertBefore(node.btn, cursor || null);
+      } else {
+        cursor = cursor.nextElementSibling;
+      }
+    }
+
+    const remaining = totalCount - visibleKeys.length;
+    if (remaining > 0) {
+      if (!moreBtnEl) {
+        moreBtnEl = document.createElement("button");
+        moreBtnEl.type = "button";
+        moreBtnEl.className = "rs-more";
+        moreBtnEl.addEventListener("click", () => {
+          expandedLimit = true;
+          syncOpenPanelInPlace();
+        });
+      }
+      const moreText = `展开全部（还有 ${remaining} 条）`;
+      if (moreBtnEl.textContent !== moreText) moreBtnEl.textContent = moreText;
+      if (listEl.lastElementChild !== moreBtnEl) listEl.appendChild(moreBtnEl);
+    } else if (moreBtnEl) {
+      moreBtnEl.remove();
+      moreBtnEl = null;
+    }
+
+    updateCurrentContext(items, visibleSet);
+  }
+
+  function syncPanelTheme() {
+    if (!panelEl) return;
+    const nextTheme = detectDarkMode() ? "dark" : "light";
+    if (panelEl.getAttribute("data-theme") !== nextTheme) {
+      panelEl.setAttribute("data-theme", nextTheme);
+      applySsgThemeVars(panelEl);
+    }
+  }
+
+  function rebuildSnapshot(resetScroll = false) {
+    if (!isOpen || !listEl) return;
+    syncPanelTheme();
+    const { items, now } = collectSessions();
+    lastSnapshotTotalSessions = items.length;
+    const byKey = new Map(items.map((s) => [s.key, s]));
+    const filtered = filterSessions(items, now);
+
+    frozenKeys = filtered.map((s) => s.key);
+    frozenSet = new Set(frozenKeys);
+    frozenTsByKey = new Map(filtered.map((s) => [s.key, s.ts]));
+    pendingDriftCount = 0;
+
+    const navScroll = VIEW_MODE === "inline" ? document.querySelector(".dframe-nav-scroll") : panelEl;
+    const prevScrollTop = navScroll ? navScroll.scrollTop : 0;
+
+    reconcileVisibleRows(items, byKey, now);
+    updateRefreshButton();
+
+    if (navScroll) {
+      navScroll.scrollTop = resetScroll ? 0 : prevScrollTop;
+    }
+  }
+
+  function syncOpenPanelInPlace() {
+    if (!isOpen || !listEl) return;
+    syncPanelTheme();
+    const { items, now } = collectSessions();
+
+    // If panel opened before Claude finished mounting sidebar rows, hydrate once rows appear
+    if (lastSnapshotTotalSessions === 0 && items.length > 0 && frozenKeys.length === 0) {
+      rebuildSnapshot(false);
+      return;
+    }
+
+    const byKey = new Map(items.map((s) => [s.key, s]));
+
+    // Only prune sessions that were genuinely deleted/removed from Claude's sidebar DOM
+    if (items.length > 0) {
+      const surviving = frozenKeys.filter((k) => byKey.has(k));
+      if (surviving.length !== frozenKeys.length) {
+        frozenKeys = surviving;
+        frozenSet = new Set(frozenKeys);
+      }
+    }
+
+    const navScroll = VIEW_MODE === "inline" ? document.querySelector(".dframe-nav-scroll") : panelEl;
+    const prevScrollTop = navScroll ? navScroll.scrollTop : 0;
+
+    reconcileVisibleRows(items, byKey, now);
+
+    // Compute genuine order drift for the non-intrusive ↻ refresh button (never auto-jump rows!)
+    const liveFiltered = filterSessions(items, now);
+    const frozenRank = new Map(frozenKeys.map((k, idx) => [k, idx]));
+    let drift = 0;
+    for (let liveIdx = 0; liveIdx < liveFiltered.length; liveIdx++) {
+      const s = liveFiltered[liveIdx];
+      if (!frozenSet.has(s.key)) {
+        drift += 1;
+        continue;
+      }
+      const oldTs = frozenTsByKey.get(s.key) || 0;
+      const oldIdx = frozenRank.get(s.key);
+      if (oldIdx > 0 && s.ts - oldTs >= 5_000 && liveIdx < oldIdx) {
+        const prevKeyAbove = frozenKeys[oldIdx - 1];
+        const prevTsAbove = frozenTsByKey.get(prevKeyAbove) || 0;
+        if (s.ts > prevTsAbove) drift += 1;
+      }
+    }
+    if (drift !== pendingDriftCount) {
+      pendingDriftCount = drift;
+      updateRefreshButton();
+    }
+
+    if (navScroll && Math.abs(navScroll.scrollTop - prevScrollTop) > 1) {
+      navScroll.scrollTop = prevScrollTop;
+    }
+  }
+
+  // ---- Build Panel Shell ----
   function ensurePanelShell() {
     if (panelEl && panelEl.isConnected) return panelEl;
     panelEl = document.createElement("div");
     panelEl.setAttribute("data-rs-panel", "");
+    applySsgThemeVars(panelEl);
 
     const toolbar = document.createElement("div");
     toolbar.className = "rs-toolbar";
@@ -712,12 +1975,38 @@ function activate(api) {
     searchEl.type = "search";
     searchEl.placeholder = "筛选最近对话或项目…";
     searchEl.value = searchQuery;
+    const applySearch = () => {
+      const next = searchEl.value.trim().toLowerCase();
+      if (next === searchQuery) return;
+      searchQuery = next;
+      expandedLimit = false;
+      rebuildSnapshot(true);
+    };
+    searchEl.addEventListener("compositionstart", () => { isComposing = true; });
+    searchEl.addEventListener("compositionend", () => {
+      isComposing = false;
+      applySearch();
+    });
     searchEl.addEventListener("input", () => {
-      searchQuery = searchEl.value.trim().toLowerCase();
-      lastListSig = "";
-      renderPanelList();
+      if (!isComposing) applySearch();
     });
     topRow.appendChild(searchEl);
+
+    locateBtnEl = document.createElement("button");
+    locateBtnEl.type = "button";
+    locateBtnEl.className = "rs-locate";
+    locateBtnEl.innerHTML = LOCATE_SVG;
+    locateBtnEl.title = "定位当前正在看的对话";
+    locateBtnEl.addEventListener("click", locateCurrentSession);
+    topRow.appendChild(locateBtnEl);
+
+    refreshBtnEl = document.createElement("button");
+    refreshBtnEl.type = "button";
+    refreshBtnEl.className = "rs-refresh";
+    refreshBtnEl.innerHTML = REFRESH_SVG;
+    refreshBtnEl.title = "按最新活跃时间重新排序";
+    refreshBtnEl.addEventListener("click", () => rebuildSnapshot(false));
+    topRow.appendChild(refreshBtnEl);
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -738,11 +2027,27 @@ function activate(api) {
 
     panelEl.appendChild(toolbar);
 
+    currentBarEl = document.createElement("button");
+    currentBarEl.type = "button";
+    currentBarEl.className = "rs-current-bar";
+    currentBarEl.hidden = true;
+    currentBarEl.innerHTML = '<span class="rs-cur">在看</span><span class="rs-cb-title"></span><span class="rs-status"></span><span class="rs-cb-go">定位 ↗</span>';
+    currentBarEl.addEventListener("click", locateCurrentSession);
+    panelEl.appendChild(currentBarEl);
+
     listEl = document.createElement("div");
     listEl.className = "rs-list";
+    // Delegated click listener ensures clicks never drop during in-place updates
+    listEl.addEventListener("click", (e) => {
+      const rowBtn = e.target instanceof Element ? e.target.closest("button.rs-row[data-rs-key]") : null;
+      if (!rowBtn) return;
+      const key = rowBtn.getAttribute("data-rs-key");
+      if (key) jumpToSession(key);
+    });
     panelEl.appendChild(listEl);
 
     renderToolbarPills();
+    updateRefreshButton();
     return panelEl;
   }
 
@@ -758,9 +2063,8 @@ function activate(api) {
         b.addEventListener("click", () => {
           timeRange = r.id;
           expandedLimit = false;
-          lastListSig = "";
           renderToolbarPills();
-          renderPanelList();
+          rebuildSnapshot(true);
         });
         rangeBarEl.appendChild(b);
       }
@@ -778,142 +2082,28 @@ function activate(api) {
       return b;
     };
 
-    pillsEl.appendChild(mkPill("仅活跃", filterMode === "active", () => {
+    const activePill = mkPill("仅活跃", filterMode === "active", () => {
       filterMode = filterMode === "active" ? "all" : "active";
-      lastListSig = "";
+      expandedLimit = false;
       renderToolbarPills();
-      renderPanelList();
-    }));
+      rebuildSnapshot(true);
+    });
+    activeFilterBadgeEl = document.createElement("span");
+    activeFilterBadgeEl.className = "rs-pill-badge";
+    activeFilterBadgeEl.style.display = "none";
+    activeFilterBadgeEl.innerHTML = "<i></i><span>0</span>";
+    activePill.appendChild(activeFilterBadgeEl);
+    pillsEl.appendChild(activePill);
+
     pillsEl.appendChild(mkPill(sortMode === "recent" ? "按时间" : "活跃优先", true, () => {
       sortMode = sortMode === "recent" ? "active-first" : "recent";
-      lastListSig = "";
       renderToolbarPills();
-      renderPanelList();
+      rebuildSnapshot(true);
     }));
 
     countEl = document.createElement("span");
     countEl.className = "rs-count";
     pillsEl.appendChild(countEl);
-  }
-
-  function renderPanelList() {
-    if (!isOpen || !listEl) return;
-    const now = Date.now();
-    const all = collectSessions();
-    let filtered = all.filter((s) => inTimeRange(s, timeRange, now));
-    if (filterMode === "active") {
-      filtered = filtered.filter((s) => s.state !== "idle");
-    }
-    if (searchQuery) {
-      filtered = filtered.filter((s) =>
-        s.title.toLowerCase().includes(searchQuery) || s.project.toLowerCase().includes(searchQuery)
-      );
-    }
-
-    if (countEl) countEl.textContent = `${filtered.length} 条`;
-
-    const limit = expandedLimit ? filtered.length : MAX_ITEMS;
-    const visible = filtered.slice(0, limit);
-    const sig = [
-      timeRange, filterMode, sortMode, searchQuery, expandedLimit ? "1" : "0",
-      ...visible.map((s) => `${s.key}:${s.state}:${s.selected ? 1 : 0}:${s.title}:${s.project}:${formatRelativeTime(s.ts, now)}`),
-    ].join("|");
-    if (sig === lastListSig) return;
-    lastListSig = sig;
-
-    listEl.innerHTML = "";
-    if (!visible.length) {
-      const empty = document.createElement("div");
-      empty.className = "rs-empty";
-      const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || "";
-      const msg = document.createElement("div");
-      msg.textContent = filterMode === "active"
-        ? `${rangeLabel}没有活跃中的会话`
-        : `${rangeLabel}没有匹配的对话`;
-      empty.appendChild(msg);
-      if (timeRange !== "all") {
-        const nextRange = timeRange === "today" ? "7d" : "all";
-        const nextLabel = nextRange === "7d" ? "查看近 7 天" : "查看全部对话";
-        const fallbackBtn = document.createElement("button");
-        fallbackBtn.type = "button";
-        fallbackBtn.className = "rs-empty-btn";
-        fallbackBtn.textContent = nextLabel;
-        fallbackBtn.addEventListener("click", () => {
-          timeRange = nextRange;
-          lastListSig = "";
-          renderToolbarPills();
-          renderPanelList();
-        });
-        empty.appendChild(fallbackBtn);
-      }
-      listEl.appendChild(empty);
-      return;
-    }
-
-    const frag = document.createDocumentFragment();
-    for (const item of visible) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "rs-row";
-      btn.setAttribute("data-state", item.state);
-      btn.setAttribute("data-rs-key", item.key);
-      if (item.selected) btn.setAttribute("data-selected", "1");
-
-      const rel = SHOW_RELATIVE_TIME ? formatRelativeTime(item.ts, now) : "";
-      const tipParts = [item.title];
-      if (item.project) tipParts.push(`[${item.project}]`);
-      if (item.state !== "idle") tipParts.push(STATUS_LABELS[item.state] || item.state);
-      if (rel) tipParts.push(rel);
-      btn.title = tipParts.join(" · ");
-
-      const dot = document.createElement("span");
-      dot.className = "rs-dot";
-      dot.style.setProperty("--rs-dot", STATUS_COLORS[item.state] || STATUS_COLORS.idle);
-      btn.appendChild(dot);
-
-      const main = document.createElement("span");
-      main.className = "rs-main";
-
-      const titleSpan = document.createElement("span");
-      titleSpan.className = "rs-title";
-      titleSpan.textContent = item.title;
-      main.appendChild(titleSpan);
-
-      if (SHOW_PROJECT_TAG) {
-        const tag = document.createElement("span");
-        tag.className = "rs-proj";
-        tag.style.setProperty("--rs-proj-color", item.project ? item.projectColor : "#94A3B8");
-        tag.textContent = item.project || "无项目";
-        main.appendChild(tag);
-      }
-
-      btn.appendChild(main);
-
-      if (rel) {
-        const timeSpan = document.createElement("span");
-        timeSpan.className = "rs-time";
-        timeSpan.textContent = rel;
-        btn.appendChild(timeSpan);
-      }
-
-      btn.addEventListener("click", () => jumpToSession(item.key));
-      frag.appendChild(btn);
-    }
-
-    if (filtered.length > visible.length) {
-      const more = document.createElement("button");
-      more.type = "button";
-      more.className = "rs-more";
-      more.textContent = `展开全部（还有 ${filtered.length - visible.length} 条）`;
-      more.addEventListener("click", () => {
-        expandedLimit = true;
-        lastListSig = "";
-        renderPanelList();
-      });
-      frag.appendChild(more);
-    }
-
-    listEl.appendChild(frag);
   }
 
   // ---- Open / Close view ----
@@ -928,7 +2118,6 @@ function activate(api) {
 
   function openView() {
     isOpen = true;
-    lastListSig = "";
     const navScroll = document.querySelector(".dframe-nav-scroll");
     if (VIEW_MODE === "overlay") {
       if (!overlayEl || !overlayEl.isConnected) {
@@ -947,22 +2136,35 @@ function activate(api) {
       navScroll.scrollTop = 0;
     }
     updateEntry();
-    renderPanelList();
+    rebuildSnapshot(true);
   }
 
   function closeView() {
     isOpen = false;
     searchQuery = "";
+    isComposing = false;
     expandedLimit = false;
-    lastListSig = "";
+    frozenKeys = [];
+    frozenSet = new Set();
+    frozenTsByKey = new Map();
+    lastSnapshotTotalSessions = 0;
+    pendingDriftCount = 0;
+    optimisticSelectedKey = "";
+    rowNodeMap.clear();
+    moreBtnEl = null;
+    emptyEl = null;
     const navScroll = document.querySelector(".dframe-nav-scroll");
     if (navScroll) navScroll.removeAttribute("data-rs-inline-open");
     if (panelEl) panelEl.remove();
     panelEl = null;
     listEl = null;
     searchEl = null;
+    locateBtnEl = null;
+    refreshBtnEl = null;
+    currentBarEl = null;
     rangeBarEl = null;
     pillsEl = null;
+    activeFilterBadgeEl = null;
     countEl = null;
     if (overlayEl) {
       overlayEl.remove();
@@ -989,9 +2191,10 @@ function activate(api) {
       else host.prepend(entryEl);
     }
 
-    const rows = sidebar.rows();
+    const rows = querySidebarRows();
     let activeCount = 0;
     for (const r of rows) {
+      if (r.hasAttribute("data-row-deleting") || r.hasAttribute("data-second-row")) continue;
       if (sidebar.rowState(r) !== "idle") activeCount += 1;
     }
 
@@ -1014,8 +2217,23 @@ function activate(api) {
   let soloCanceled = false;
 
   function onKeyDown(e) {
+    if (e.isComposing) return;
     if (e.key === "Escape" && isOpen) {
-      closeView();
+      if (searchEl && document.activeElement === searchEl && searchEl.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        searchEl.value = "";
+        searchQuery = "";
+        expandedLimit = false;
+        rebuildSnapshot(true);
+        return;
+      }
+      // In inline mode, never hijack Escape while the user is typing/stopping generation in the main chat
+      if (VIEW_MODE === "overlay" || (panelEl && panelEl.contains(document.activeElement))) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeView();
+      }
       return;
     }
     if (!PARSED_SHORTCUT) return;
@@ -1060,16 +2278,26 @@ function activate(api) {
     }
   }
 
+  function onSsgThemeChanged(e) {
+    ssgPrefs = readSsgPrefs(e?.detail);
+    STATUS_COLORS = ssgPrefs.colors;
+    STALE_MINUTES = ssgPrefs.staleMinutes;
+    CUR_ACCENT = ssgPrefs.curAccent;
+    CUR_LEVEL = ssgPrefs.curLevel;
+    CUR_IS_LIGHT = ssgPrefs.curIsLight;
+    BG_LEVEL = ssgPrefs.bgLevel;
+    if (panelEl) applySsgThemeVars(panelEl);
+    if (isOpen) syncOpenPanelInPlace();
+  }
+
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);
+  window.addEventListener("cdm:ssg-theme-changed", onSsgThemeChanged);
 
-  // Periodic refresh for relative timestamps (every 20s while open)
+  // Periodic in-place refresh for live status timers & relative timestamps (every 2s while open; never reorders)
   const tickId = setInterval(() => {
-    if (isOpen) {
-      lastListSig = "";
-      renderPanelList();
-    }
-  }, 20_000);
+    if (isOpen) syncOpenPanelInPlace();
+  }, 2_000);
 
   // ---- Sync with page mutations ----
   function sync() {
@@ -1082,7 +2310,7 @@ function activate(api) {
       if (VIEW_MODE === "inline" && navScroll && panelEl) {
         mountInlinePanel(navScroll, panelEl);
       }
-      renderPanelList();
+      syncOpenPanelInPlace();
     }
   }
 
@@ -1091,15 +2319,28 @@ function activate(api) {
 
   // ---- Debug helper ----
   window.__cdmRecentDebug = () => {
-    const items = collectSessions();
-    const now = Date.now();
+    const { items, rawRowCount, now } = collectSessions();
+    const tsSources = {};
+    let withRealActivityTs = 0;
+    let withProjectTag = 0;
+    for (const i of items) {
+      tsSources[i.tsSource] = (tsSources[i.tsSource] || 0) + 1;
+      if (i.tsSource !== "createdAt" && i.tsSource !== "none" && i.tsSource !== "state-cache") {
+        withRealActivityTs += 1;
+      }
+      if (i.project) withProjectTag += 1;
+    }
+    const selectedItem = items.find((i) => i.selected) || null;
     return {
       ok: true,
       version: api.version,
       viewMode: VIEW_MODE,
       timeRange,
+      sortMode,
+      filterMode,
       isOpen,
       entryMounted: Boolean(entryEl && entryEl.isConnected),
+      rawRowCount,
       totalSessions: items.length,
       countsByRange: {
         today: items.filter((i) => inTimeRange(i, "today", now)).length,
@@ -1107,11 +2348,22 @@ function activate(api) {
         d7: items.filter((i) => inTimeRange(i, "7d", now)).length,
         all: items.length,
       },
-      withFiberTimestamp: items.filter((i) => i.tsSource === "lastActivityAt" || i.tsSource === "createdAt").length,
-      top5: items.filter((i) => inTimeRange(i, timeRange, now)).slice(0, 5).map((i) => ({
+      tsSources,
+      withRealActivityTs,
+      withProjectTag,
+      selectedKey: selectedItem?.key || null,
+      selectedState: selectedItem?.state || null,
+      activeCount: items.filter((i) => i.state !== "idle").length,
+      frozenCount: frozenKeys.length,
+      pendingDriftCount,
+      top10: items.filter((i) => inTimeRange(i, timeRange, now)).slice(0, 10).map((i) => ({
+        key: i.key,
         title: i.title,
         project: i.project,
+        projectSource: i.projectSource,
         state: i.state,
+        statusBadge: formatStatusBadge(i).text || null,
+        selected: i.selected,
         tsSource: i.tsSource,
         rel: formatRelativeTime(i.ts, now),
         ts: i.ts,
@@ -1123,6 +2375,7 @@ function activate(api) {
     clearInterval(tickId);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("keyup", onKeyUp, true);
+    window.removeEventListener("cdm:ssg-theme-changed", onSsgThemeChanged);
     closeView();
     if (entryEl) entryEl.remove();
     entryEl = null;

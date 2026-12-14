@@ -283,6 +283,7 @@ struct SettingSpec: Identifiable {
     let label: String
     let detail: String
     let options: [SettingOption]
+    let presets: [String]
     let defaultValue: Any?
     let range: ClosedRange<Int>
     let maxCount: Int
@@ -296,6 +297,7 @@ struct SettingSpec: Identifiable {
         options = (json["options"] as? [[String: String]] ?? []).map {
             SettingOption(value: $0["value"] ?? "", label: $0["label"] ?? $0["value"] ?? "")
         }
+        presets = json["presets"] as? [String] ?? []
         defaultValue = json["default"]
         range = (json["min"] as? Int ?? 0)...(json["max"] as? Int ?? 99)
         maxCount = max(1, min(5, json["maxCount"] as? Int ?? 1))
@@ -332,6 +334,20 @@ extension Color {
         let value = UInt64(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0
         self.init(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
                   blue: Double(value & 0xFF) / 255)
+    }
+
+    var hexString: String {
+        guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return "#8D96A5" }
+        let r = Int((max(0, min(1, rgb.redComponent)) * 255).rounded())
+        let g = Int((max(0, min(1, rgb.greenComponent)) * 255).rounded())
+        let b = Int((max(0, min(1, rgb.blueComponent)) * 255).rounded())
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
+    var isLightColor: Bool {
+        guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return false }
+        let lum = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+        return lum > 0.62
     }
 }
 
@@ -2068,6 +2084,34 @@ struct SettingRow: View {
                     ShortcutRecorder(value: binding, defaultValue: defVal)
                 }
             }
+        case "color":
+            let binding = Binding(
+                get: { model.value(mod, spec) as? String ?? (spec.defaultValue as? String ?? "") },
+                set: { model.setValue(mod, spec, $0) }
+            )
+            let defVal = spec.defaultValue as? String ?? ""
+            let fallbackHex: String = {
+                if !defVal.isEmpty { return defVal }
+                if mod.id == "session-status-glow" && spec.key == "backgroundColor",
+                   let palSpec = mod.settings.first(where: { $0.key == "palette" }) {
+                    let palKey = model.value(mod, palSpec) as? String ?? "traffic"
+                    switch palKey {
+                    case "claude": return "#B48EAD"
+                    case "neon": return "#C084FC"
+                    case "soft": return "#C4B5FD"
+                    default: return "#9E8FB8"
+                    }
+                }
+                return spec.presets.first ?? "#8D96A5"
+            }()
+            row(alignment: .center) {
+                ColorSettingControl(
+                    value: binding,
+                    defaultValue: defVal,
+                    fallbackHex: fallbackHex,
+                    presets: spec.presets
+                )
+            }
         default:
             EmptyView()
         }
@@ -2083,6 +2127,87 @@ struct SettingRow: View {
                 }
                 Spacer(minLength: 8)
                 control()
+            }
+        }
+    }
+}
+
+private struct ColorSettingControl: View {
+    @Binding var value: String
+    let defaultValue: String
+    let fallbackHex: String
+    let presets: [String]
+
+    private var effectiveHex: String {
+        value.isEmpty ? fallbackHex : value
+    }
+
+    private var colorBinding: Binding<Color> {
+        Binding(
+            get: { Color(hex: effectiveHex) },
+            set: { newColor in
+                let hex = newColor.hexString
+                if hex.caseInsensitiveCompare(value) != .orderedSame {
+                    value = hex
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if !presets.isEmpty {
+                HStack(spacing: 4.5) {
+                    ForEach(presets, id: \.self) { hex in
+                        let selected = effectiveHex.caseInsensitiveCompare(hex) == .orderedSame
+                        Button {
+                            value = hex
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 14, height: 14)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        selected ? Color.primary : Color.primary.opacity(0.22),
+                                        lineWidth: selected ? 1.8 : 0.8
+                                    )
+                                )
+                                .padding(1.5)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        selected ? Color(hex: hex).opacity(0.65) : .clear,
+                                        lineWidth: 1.2
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(hex)
+                    }
+                }
+            }
+
+            ColorPicker("", selection: colorBinding, supportsOpacity: false)
+                .labelsHidden()
+                .frame(width: 28, height: 22)
+                .help("Pick any custom color")
+
+            Text(value.isEmpty ? "跟随配色" : value.uppercased())
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color.muted)
+                .frame(minWidth: 56, alignment: .trailing)
+
+            if value.caseInsensitiveCompare(defaultValue) != .orderedSame {
+                Button {
+                    value = defaultValue
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.muted)
+                        .frame(width: 20, height: 20)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .help(defaultValue.isEmpty ? "Reset to palette default" : "Reset to \(defaultValue)")
             }
         }
     }
@@ -2633,6 +2758,20 @@ private struct SessionStatusGlowPreview: View {
         let glow: Double
         let shimmer: Double
         let text: CGFloat
+        let barAlpha: Double
+    }
+
+    private struct CurrentIntensityLevels {
+        let bg: Double
+        let gradStart: Double
+        let gradEnd: Double
+        let barW: CGFloat
+        let barAlpha: Double
+        let ring: Double
+        let ringW: CGFloat
+        let shadow: Double
+        let solidBadge: Bool
+        let badgeAlpha: Double
     }
 
     private func paletteColors(_ key: String) -> PaletteColors {
@@ -2647,7 +2786,7 @@ private struct SessionStatusGlowPreview: View {
             return PaletteColors(running: Color(hex: "#60A5FA"), background: Color(hex: "#C4B5FD"),
                                  waiting: Color(hex: "#FBBF24"), unread: Color(hex: "#6EE7B7"), failed: Color(hex: "#F87171"))
         default:
-            return PaletteColors(running: Color(hex: "#38BDF8"), background: Color(hex: "#A855F7"),
+            return PaletteColors(running: Color(hex: "#38BDF8"), background: Color(hex: "#9E8FB8"),
                                  waiting: Color(hex: "#F59E0B"), unread: Color(hex: "#22C55E"), failed: Color(hex: "#EF4444"))
         }
     }
@@ -2655,11 +2794,39 @@ private struct SessionStatusGlowPreview: View {
     private func intensityLevels(_ key: String) -> IntensityLevels {
         switch key {
         case "subtle":
-            return IntensityLevels(bg: 0.08, bgBreathe: 0.18, border: 0.26, glow: 0.20, shimmer: 0.20, text: 0.22)
+            return IntensityLevels(bg: 0.10, bgBreathe: 0.20, border: 0.28, glow: 0.22, shimmer: 0.22, text: 0.22, barAlpha: 1.0)
         case "vivid":
-            return IntensityLevels(bg: 0.20, bgBreathe: 0.38, border: 0.55, glow: 0.48, shimmer: 0.42, text: 0.44)
+            return IntensityLevels(bg: 0.22, bgBreathe: 0.40, border: 0.56, glow: 0.48, shimmer: 0.44, text: 0.44, barAlpha: 1.0)
         default:
-            return IntensityLevels(bg: 0.13, bgBreathe: 0.28, border: 0.38, glow: 0.34, shimmer: 0.30, text: 0.32)
+            return IntensityLevels(bg: 0.16, bgBreathe: 0.30, border: 0.40, glow: 0.36, shimmer: 0.32, text: 0.32, barAlpha: 1.0)
+        }
+    }
+
+    private func backgroundIntensityLevels(_ key: String, global: IntensityLevels) -> IntensityLevels {
+        switch key {
+        case "subtle":
+            return IntensityLevels(bg: 0.05, bgBreathe: 0.10, border: 0.16, glow: 0.10, shimmer: 0.14, text: 0.14, barAlpha: 0.48)
+        case "follow":
+            return global
+        default:
+            return IntensityLevels(bg: 0.08, bgBreathe: 0.15, border: 0.24, glow: 0.16, shimmer: 0.20, text: 0.20, barAlpha: 0.66)
+        }
+    }
+
+    private func currentIntensityLevels(_ key: String) -> CurrentIntensityLevels {
+        switch key {
+        case "subtle":
+            return CurrentIntensityLevels(bg: 0.07, gradStart: 0.09, gradEnd: 0.03, barW: 2.5, barAlpha: 0.60,
+                                          ring: 0.22, ringW: 1.0, shadow: 0.0, solidBadge: false, badgeAlpha: 0.16)
+        case "medium":
+            return CurrentIntensityLevels(bg: 0.17, gradStart: 0.21, gradEnd: 0.10, barW: 3.5, barAlpha: 0.90,
+                                          ring: 0.50, ringW: 1.25, shadow: 0.22, solidBadge: true, badgeAlpha: 0.86)
+        case "vivid":
+            return CurrentIntensityLevels(bg: 0.25, gradStart: 0.30, gradEnd: 0.14, barW: 4.0, barAlpha: 1.0,
+                                          ring: 0.68, ringW: 1.5, shadow: 0.34, solidBadge: true, badgeAlpha: 1.0)
+        default:
+            return CurrentIntensityLevels(bg: 0.11, gradStart: 0.14, gradEnd: 0.06, barW: 3.0, barAlpha: 0.78,
+                                          ring: 0.34, ringW: 1.0, shadow: 0.14, solidBadge: false, badgeAlpha: 0.20)
         }
     }
 
@@ -2669,6 +2836,12 @@ private struct SessionStatusGlowPreview: View {
         let rowStyle = setting("rowStyle", fallback: "tint-bar")
         let palette = paletteColors(setting("palette", fallback: "traffic"))
         let level = intensityLevels(setting("intensity", fallback: "medium"))
+        let customBgHex = setting("backgroundColor", fallback: "")
+        let bgColor = customBgHex.isEmpty ? palette.background : Color(hex: customBgHex)
+        let bgLevel = backgroundIntensityLevels(setting("backgroundIntensity", fallback: "soft"), global: level)
+        let curColorHex = setting("currentSessionColor", fallback: "#8D96A5")
+        let curColor = Color(hex: curColorHex.isEmpty ? "#8D96A5" : curColorHex)
+        let curLevel = currentIntensityLevels(setting("currentSessionIntensity", fallback: "soft"))
         let showSummaryBar = boolSetting("showSummaryBar", fallback: true)
         let showElapsed = boolSetting("showElapsed", fallback: true)
         let focusHighlight = boolSetting("focusHighlight", fallback: true)
@@ -2702,7 +2875,7 @@ private struct SessionStatusGlowPreview: View {
                         summaryPill(count: 1, label: "出错", color: palette.failed, baseText: baseText, pulse: nil)
                         summaryPill(count: 1, label: "等你", color: palette.waiting, baseText: baseText, pulse: nil)
                         summaryPill(count: 1, label: "运行", color: palette.running, baseText: baseText, pulse: pillWave)
-                        summaryPill(count: 1, label: "后台", color: palette.background, baseText: baseText, pulse: pillWave)
+                        summaryPill(count: 1, label: "后台", color: bgColor, baseText: baseText, pulse: pillWave)
                         summaryPill(count: 1, label: "未读", color: palette.unread, baseText: baseText, pulse: nil)
                         Spacer(minLength: 0)
                     }
@@ -2728,6 +2901,12 @@ private struct SessionStatusGlowPreview: View {
                 .padding(.horizontal, 6)
                 .padding(.top, showSummaryBar ? 2 : 0)
 
+                currentSessionPreviewRow(
+                    title: "当前激活会话（正在查看）",
+                    color: curColor,
+                    curLevel: curLevel,
+                    baseText: baseText
+                )
                 previewRow(
                     title: "重构侧边栏状态动效",
                     tag: "运行中",
@@ -2751,11 +2930,11 @@ private struct SessionStatusGlowPreview: View {
                     elapsed: showElapsed ? (staleMinutes > 0 && 18 >= staleMinutes ? "18m!" : "18m") : nil,
                     stale: staleMinutes > 0 && 18 >= staleMinutes,
                     state: "background",
-                    color: palette.background,
-                    dotColor: palette.background,
+                    color: bgColor,
+                    dotColor: bgColor,
                     animation: bgAnimation,
                     rowStyle: rowStyle,
-                    level: level,
+                    level: bgLevel,
                     waitingPulse: waitingPulse,
                     tintTitle: tintTitle,
                     baseText: baseText,
@@ -2878,6 +3057,67 @@ private struct SessionStatusGlowPreview: View {
     }
 
     @ViewBuilder
+    private func currentSessionPreviewRow(
+        title: String,
+        color: Color,
+        curLevel: CurrentIntensityLevels,
+        baseText: Color
+    ) -> some View {
+        let radius: CGFloat = 8
+        let badgeFg: Color = curLevel.solidBadge
+            ? (color.isLightColor ? Color(hex: "#18181B") : .white)
+            : baseText.blended(with: color, fraction: 0.72)
+
+        ZStack {
+            RoundedRectangle(cornerRadius: radius)
+                .fill(color.opacity(curLevel.bg))
+            RoundedRectangle(cornerRadius: radius)
+                .fill(LinearGradient(
+                    colors: [color.opacity(curLevel.gradStart), color.opacity(curLevel.gradEnd)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ))
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(color.opacity(curLevel.barAlpha))
+                    .frame(width: curLevel.barW)
+                Spacer(minLength: 0)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .allowsHitTesting(false)
+
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(color.opacity(curLevel.ring), lineWidth: curLevel.ringW)
+
+            HStack(spacing: 8) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(color.opacity(curLevel.barAlpha))
+                    .frame(width: 6, height: 6)
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(baseText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("在看")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(badgeFg)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(color.opacity(curLevel.badgeAlpha), in: RoundedRectangle(cornerRadius: 4.5))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4.5)
+                            .strokeBorder(curLevel.solidBadge ? .clear : color.opacity(curLevel.ring), lineWidth: 0.8)
+                    )
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+        .frame(height: 28)
+        .shadow(color: curLevel.shadow > 0 ? color.opacity(curLevel.shadow) : .clear, radius: curLevel.shadow > 0 ? 5 : 0, y: 1.5)
+    }
+
+    @ViewBuilder
     private func previewRow(
         title: String,
         tag: String,
@@ -2984,7 +3224,7 @@ private struct SessionStatusGlowPreview: View {
                 if showBar {
                     HStack(spacing: 0) {
                         Rectangle()
-                            .fill(color)
+                            .fill(color.opacity(level.barAlpha))
                             .frame(width: 3)
                         Spacer(minLength: 0)
                     }
