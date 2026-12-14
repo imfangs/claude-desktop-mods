@@ -23,10 +23,9 @@
 - 重新编译菜单栏应用：`python3 app/build.py`（输出 `~/Applications/Claude Desktop Mods.app`，内含当前仓库路径 `CDMRepo`）
 - 手动打包并写入 Claude DevTools snippet（需先退出 Claude Desktop）：`python3 install.py`
 
-## 当前状态（2026-12-11）
+## 当前状态（2026-12-14）
 
-- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.6.1` + `session-status-glow@1.3.3` + `dev_loop.py all`：
-  - 新增**优先级收件箱快捷键清队列**（默认左手 2 键 ``⌥` `` / ``⌥⇧` ``，兼容 macOS 死键拦截；并在 App 中内置原生 `ShortcutRecorder` 控件，不屏蔽修饰键，同时支持任意组合键、单独轻点左/右修饰键 `<280ms` 与双击修饰键，一键关闭/恢复默认）：严格按 **`failed → waiting → unread → running → background`** 顺序切换活跃会话；
-  - 切入后自动定位**应开始阅读的区块**（报错卡 / 审批与提问卡 / 未读最终答复 `Prose` 正文开头 / 运行中与后台最新进展行），并施加 **2.6s 柔和上浮 + 状态底色呼吸 + 扫光** 动效及顶部队列浮标；
-  - 实时预览卡已同步显示 `⚡ 下一条` 与目标区块浮动高亮预览；
-  - 计时芯片零重叠与全套无隐私 README 展示图/GIF 均已完成真机核验。
+- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.6.4` + `session-status-glow@1.3.4` + `topic-board@1.0.1`：
+  - **优先级收件箱快捷键清队列**（默认 ``⌥` ``，支持原生 `ShortcutRecorder` 录制任意组合键 / 单独轻点左或右修饰键 / 双击修饰键）：按 **`failed → waiting → unread → running → background`** 顺序切换活跃会话；
+  - **阅读定位锚点升级（`1.3.4`）**：新增 `readingAnchor` 设置（默认 `latest-query`，可选 `latest-reply`）；切入 `waiting` / `unread`（及同屏内 `failed`）会话时，默认将**最新一条用户提问（`UserMessage`）**精准顶在视口上方（`block: "start"` + `28px` 顶部留白）并施加 **2.6s 柔和上浮 + 底色呼吸 + 扫光**，一眼唤回上下文并直接顺着读 AI 回复；内置切会话 DOM 变更检测与用户可随时打断的防滚底复校（`+320ms` / `+720ms`），避免被 Claude 自身的自动滚底拉回最底部；
+  - 实时预览卡、计时芯片零重叠与无隐私 README 展示图/GIF 均已完成真机核验。

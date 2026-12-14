@@ -21,7 +21,7 @@ Color-codes each individual session row in Claude's Code sidebar by live status 
   - **Idle** — untouched
 - **Priority inbox triage shortcut + reading-anchor float highlight**
   - Press ``⌥` `` (forward) / ``⌥⇧` `` (back) — or configure `⌥Tab`, `⌥]`, `⌘⇧J` — or click `⚡ 下一条` in the sticky summary bar, to cycle through active sessions in **`Failed → Waiting → Unread → Running → Background`** order.
-  - Automatically locates where to look: error card (`failed`), interactive `AskUserQuestion` / approval / next-step card (`waiting`), the start of the final substantial assistant reply (`unread`), or the latest live progress row (`running` / `background`).
+  - Automatically locates where to start reading: by default (`latest-query`), jumps straight to your **latest user query** at the top of the viewport for `waiting` and `unread` sessions (and for `failed` when the error sits on the same screen) so you immediately recall the context and read straight down into Claude's reply without scrolling back up; can be switched to `latest-reply` in settings. Also re-settles against Claude's post-switch auto-scroll-to-bottom unless you manually scroll.
   - Gently lifts the target block (`translateY(-5px)`) with a status-tinted background wash and shimmer sweep, accompanied by a compact top HUD toast.
 - **Sticky top status summary bar + one-click jump**
   - Appears at the top of the sidebar only when active sessions exist (`等你` / `出错` / `运行` / `后台` / `未读`).
@@ -39,6 +39,8 @@ Color-codes each individual session row in Claude's Code sidebar by live status 
 |---|---|---|
 | Running animation | `orbit` (流光环绕), `shimmer` (光带扫过), `pulse` (脉冲光晕), `breathe` (呼吸底色), `bar` (底部流光条), `sparks` (星火微粒), `none` | `orbit` |
 | Background command animation | `breathe` (柔和呼吸), `pulse` (缓慢脉冲), `bar` (底部细流光), `shimmer` (光带扫过), `orbit` (流光环绕), `none` | `breathe` |
+| Next inbox session shortcut | Custom combo, solo modifier tap, or double-tap modifier | ``⌥` `` |
+| Reading anchor when jumping | `latest-query` (最新提问，推荐) or `latest-reply` (最新回复/确认卡) | `latest-query` |
 | Row highlight style | `tint-bar`, `tint`, `bar`, `outline` | `tint-bar` |
 | Status color palette | `traffic`, `claude`, `neon`, `soft` | `traffic` |
 | Color intensity | `subtle`, `medium`, `vivid` | `medium` |

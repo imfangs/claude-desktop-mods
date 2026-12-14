@@ -1,8 +1,8 @@
 {
   "id": "session-status-glow",
   "name": "Session Status Glow",
-  "version": "1.3.3",
-  "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread → running → background) with reading-anchor float highlight, sticky summary bar, timers, and animations.",
+  "version": "1.3.4",
+  "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread → running → background) landing on your latest query with float highlight, sticky summary bar, timers, and animations.",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },
   "main": "main.js",
@@ -47,10 +47,21 @@
       "default": "Alt+Backquote"
     },
     {
+      "key": "readingAnchor",
+      "type": "choice",
+      "label": "Reading anchor when jumping",
+      "description": "Where to scroll when jumping into a waiting or unread session.",
+      "options": [
+        { "value": "latest-query", "label": "Latest user query (最新提问，推荐)" },
+        { "value": "latest-reply", "label": "AI reply / prompt card (最新回复或确认卡)" }
+      ],
+      "default": "latest-query"
+    },
+    {
       "key": "focusHighlight",
       "type": "toggle",
       "label": "Float & tint target reading block",
-      "description": "Gently lifts and color-washes the exact error card, approval prompt or unread reply when jumping into a session.",
+      "description": "Gently lifts and color-washes the target reading anchor (latest query, error card or reply) when jumping into a session.",
       "default": true
     },
     {

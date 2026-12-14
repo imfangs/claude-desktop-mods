@@ -8,6 +8,7 @@ function activate(api) {
   const ANIMATION = api.settings.runningAnimation;
   const BG_ANIMATION = api.settings.backgroundAnimation ?? "breathe";
   const SHORTCUT = api.settings.triageShortcut ?? "Alt+Backquote";
+  const READING_ANCHOR = api.settings.readingAnchor ?? "latest-query";
   const FOCUS_HIGHLIGHT = api.settings.focusHighlight !== false;
   const ROW_STYLE = api.settings.rowStyle;
   const PALETTE_KEY = api.settings.palette;
@@ -60,8 +61,8 @@ function activate(api) {
   const TRIAGE_ORDER = ["failed", "waiting", "unread", "running", "background"];
   const STATE_META = {
     failed: { label: "报错", hint: "定位到异常位置" },
-    waiting: { label: "待输入", hint: "定位到待处理卡片" },
-    unread: { label: "未读", hint: "从这里开始阅读" },
+    waiting: { label: "待输入", hint: READING_ANCHOR === "latest-query" ? "定位到最新提问" : "定位到待处理卡片" },
+    unread: { label: "未读", hint: READING_ANCHOR === "latest-query" ? "定位到最新提问" : "从这里开始阅读" },
     running: { label: "运行中", hint: "定位到最新进展" },
     background: { label: "后台", hint: "后台命令运行中" },
   };
@@ -773,11 +774,66 @@ function activate(api) {
   // ---- Reading Anchor Locator & Float + Color-Wash Highlight ----
   let focusClearTimer = null;
   let pendingLocateTimer = null;
+  let settleTimers = [];
+  let userScrolledDuringSettle = false;
+
+  function clearSettleGuards() {
+    for (const id of settleTimers) clearTimeout(id);
+    settleTimers = [];
+  }
+
+  function onUserManualScroll() {
+    userScrolledDuringSettle = true;
+    clearSettleGuards();
+  }
 
   function isVisible(el) {
     if (!el || !el.isConnected) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 12 && rect.height > 10;
+  }
+
+  function isUserQueryRow(row) {
+    const el = row?.querySelector?.('[data-cds="UserMessage"], [data-testid="user-message"]');
+    return Boolean(el && (el.innerText || "").trim().length > 0);
+  }
+
+  function isAssistantContentRow(row) {
+    return Boolean(row?.querySelector?.('[data-cds="AssistantMessage"], [data-testid="assistant-message"], [data-cds="AskUserQuestion"], [data-cds="Prose"]'));
+  }
+
+  function findLatestUserQueryRow(tRows, preferWithReply = false) {
+    const userIndices = [];
+    for (let i = 0; i < tRows.length; i++) {
+      if (isUserQueryRow(tRows[i])) userIndices.push(i);
+    }
+    if (!userIndices.length) return null;
+    if (preferWithReply && userIndices.length > 1) {
+      const lastIdx = userIndices[userIndices.length - 1];
+      const hasReplyAfterLast = tRows.slice(lastIdx + 1).some(isAssistantContentRow);
+      if (!hasReplyAfterLast) {
+        for (let k = userIndices.length - 2; k >= 0; k--) {
+          const idx = userIndices[k];
+          if (tRows.slice(idx + 1, userIndices[k + 1]).some(isAssistantContentRow)) {
+            return { el: tRows[idx], index: idx };
+          }
+        }
+      }
+    }
+    const idx = userIndices[userIndices.length - 1];
+    return { el: tRows[idx], index: idx };
+  }
+
+  function findLatestTurnStartRow(tRows) {
+    if (!tRows.length) return null;
+    const lastRow = tRows[tRows.length - 1];
+    const lastTurnKey = lastRow.querySelector("[data-turn-key]")?.getAttribute("data-turn-key");
+    if (lastTurnKey) {
+      const firstOfTurn = tRows.find((r) => r.querySelector("[data-turn-key]")?.getAttribute("data-turn-key") === lastTurnKey);
+      if (firstOfTurn) return firstOfTurn;
+    }
+    const firstAssistant = tRows.find(isAssistantContentRow);
+    return firstAssistant || tRows[0];
   }
 
   function findReadingTarget(state) {
@@ -789,52 +845,73 @@ function activate(api) {
       tRows = [...document.querySelectorAll("[data-transcript-row]")].filter(isVisible);
     }
 
-    // 1. Failed: prefer visible error banner / alert / retry block, else last assistant row
+    const latestUser = findLatestUserQueryRow(tRows, state === "unread");
+
+    // 1. Failed: prefer error banner / alert / retry block; if it sits in the same screen as
+    // the latest user query in latest-query mode, anchor at the query so both are visible together.
     if (state === "failed") {
       const errCandidates = [
         ...scope.querySelectorAll('[data-testid*="error"], [data-testid="failed-send-retry"], [role="alert"], [data-cds="Banner"]'),
       ].filter(isVisible);
       if (errCandidates.length) {
         const lastErr = errCandidates[errCandidates.length - 1];
-        return { el: lastErr.closest("[data-transcript-row]") || lastErr, block: "center" };
+        const errRow = lastErr.closest("[data-transcript-row]") || lastErr;
+        if (READING_ANCHOR === "latest-query" && latestUser) {
+          const span = errRow.getBoundingClientRect().bottom - latestUser.el.getBoundingClientRect().top;
+          if (span > 0 && span <= window.innerHeight * 0.78) {
+            return { el: latestUser.el, block: "start", kind: "user-query-with-error" };
+          }
+        }
+        return { el: errRow, block: "center", kind: "error-card" };
       }
-      if (tRows.length) return { el: tRows[tRows.length - 1], block: "center" };
+      if (READING_ANCHOR === "latest-query" && latestUser) {
+        return { el: latestUser.el, block: "start", kind: "user-query" };
+      }
+      if (tRows.length) return { el: tRows[tRows.length - 1], block: "center", kind: "last-row" };
       return null;
     }
 
-    // 2. Waiting: prefer interactive AskUserQuestion / approval dock / next-step box, else final assistant Prose
-    if (state === "waiting") {
-      const ask = [...document.querySelectorAll('[data-cds="AskUserQuestion"]')].filter(isVisible).pop();
-      if (ask) return { el: ask, block: "center" };
-
-      const approval = [...document.querySelectorAll('[class*="approval-dock"], [data-testid="approval-app-view"], [data-testid="approval-chip"]')]
-        .filter(isVisible).pop();
-      if (approval) return { el: approval.closest('[class*="approval-dock"]') || approval, block: "center" };
-
-      const nextStep = [...document.querySelectorAll('[data-testid="next-step-chip"], [data-testid="turn-box-dismiss"]')]
-        .filter(isVisible).pop();
-      if (nextStep) return { el: nextStep.closest('[data-transcript-row], [data-turn-box], section, div') || nextStep, block: "center" };
-    }
-
-    // 2.5 Running / background: jump straight to the latest live progress row at the bottom
+    // 2. Running / background: jump straight to the latest live progress row at the bottom
     if (state === "running" || state === "background") {
       if (tRows.length) {
         const latest = tRows[tRows.length - 1];
-        return { el: latest, block: "end" };
+        return { el: latest, block: "end", kind: "latest-progress" };
       }
       return null;
     }
 
-    // 3. Unread (or waiting fallback with prose question): find the final substantial assistant Prose
-    // after the last user message; if none yet (e.g. a queued user message sits at the bottom),
-    // fall back to the latest visible AssistantMessage across the transcript.
-    let lastUserIdx = -1;
-    for (let i = tRows.length - 1; i >= 0; i--) {
-      if (tRows[i].querySelector('[data-cds="UserMessage"], [data-testid="user-message"]')) {
-        lastUserIdx = i;
-        break;
+    // 3. Waiting & Unread (default "latest-query" mode):
+    // Anchor at the user's latest query (block: "start") so you instantly recall what you asked
+    // and read straight down into Claude's reply without scrolling back up.
+    if (READING_ANCHOR === "latest-query" && (state === "waiting" || state === "unread")) {
+      if (latestUser) {
+        return { el: latestUser.el, block: "start", kind: "user-query" };
+      }
+      // Fallback if the latest user message was virtualized above a very long turn:
+      // land at the top of the latest turn rather than the bottom.
+      const turnStart = findLatestTurnStartRow(tRows);
+      if (turnStart) {
+        return { el: turnStart, block: "start", kind: "turn-start" };
       }
     }
+
+    // 4. Waiting fallback / "latest-reply" mode: interactive AskUserQuestion / approval dock / next-step box
+    if (state === "waiting") {
+      const ask = [...document.querySelectorAll('[data-cds="AskUserQuestion"]')].filter(isVisible).pop();
+      if (ask) return { el: ask, block: "center", kind: "ask-question" };
+
+      const approval = [...document.querySelectorAll('[class*="approval-dock"], [data-testid="approval-app-view"], [data-testid="approval-chip"]')]
+        .filter(isVisible).pop();
+      if (approval) return { el: approval.closest('[class*="approval-dock"]') || approval, block: "center", kind: "approval-dock" };
+
+      const nextStep = [...document.querySelectorAll('[data-testid="next-step-chip"], [data-testid="turn-box-dismiss"]')]
+        .filter(isVisible).pop();
+      if (nextStep) return { el: nextStep.closest('[data-transcript-row], [data-turn-box], section, div') || nextStep, block: "center", kind: "next-step" };
+    }
+
+    // 5. Unread fallback / "latest-reply" mode: find the final substantial assistant Prose
+    // after the last user message, else latest visible AssistantMessage.
+    const lastUserIdx = latestUser ? latestUser.index : -1;
     const newRows = lastUserIdx >= 0 ? tRows.slice(lastUserIdx + 1) : tRows.slice(-4);
     let candidateRows = newRows.filter((r) => r.querySelector('[data-cds="AssistantMessage"], [data-testid="assistant-message"]'));
     if (!candidateRows.length) {
@@ -842,8 +919,6 @@ function activate(api) {
       candidateRows = allAssistants.length ? allAssistants.slice(-2) : (newRows.length ? newRows : tRows.slice(-1));
     }
 
-    // Collect visible Prose blocks; prefer the last substantial Prose (>= 28 chars) so short
-    // "Let me check..." tool preambles are skipped and you land on the real final answer's start.
     const proses = [];
     for (const r of candidateRows) {
       for (const p of r.querySelectorAll('[data-cds="Prose"]')) {
@@ -854,58 +929,105 @@ function activate(api) {
       const substantial = proses.filter((p) => (p.innerText || "").trim().length >= 28);
       const chosen = substantial.length ? substantial[substantial.length - 1] : proses[proses.length - 1];
       const h = chosen.getBoundingClientRect().height;
-      return { el: chosen, block: h > window.innerHeight * 0.55 ? "start" : "center" };
+      return { el: chosen, block: h > window.innerHeight * 0.55 ? "start" : "center", kind: "assistant-prose" };
     }
 
     if (candidateRows.length) {
       const lastRow = candidateRows[candidateRows.length - 1];
       const h = lastRow.getBoundingClientRect().height;
-      return { el: lastRow, block: h > window.innerHeight * 0.55 ? "start" : "center" };
+      return { el: lastRow, block: h > window.innerHeight * 0.55 ? "start" : "center", kind: "assistant-row" };
     }
     return null;
+  }
+
+  function scrollTargetIntoPlace(el, block) {
+    if (!el || !el.isConnected) return;
+    if (block === "start") el.style.scrollMarginTop = "28px";
+    el.scrollIntoView({ behavior: "smooth", block });
   }
 
   function applyFocusHighlight(targetInfo, state) {
     if (!targetInfo || !targetInfo.el) return false;
     const { el, block } = targetInfo;
     clearTimeout(focusClearTimer);
+    clearSettleGuards();
     document.querySelectorAll("[data-ssg-focus-block]").forEach((old) => {
       old.removeAttribute("data-ssg-focus-block");
       old.style.removeProperty("--ssg-focus-color");
+      old.style.removeProperty("scroll-margin-top");
     });
 
-    el.scrollIntoView({ behavior: "smooth", block });
-    if (!FOCUS_HIGHLIGHT) return true;
+    if (FOCUS_HIGHLIGHT) {
+      const accent = colors[state] || colors.unread;
+      el.style.setProperty("--ssg-focus-color", accent);
+      void el.offsetWidth;
+      el.setAttribute("data-ssg-focus-block", state);
+      focusClearTimer = setTimeout(() => {
+        el.removeAttribute("data-ssg-focus-block");
+        el.style.removeProperty("--ssg-focus-color");
+        el.style.removeProperty("scroll-margin-top");
+      }, 2800);
+    }
 
-    const accent = colors[state] || colors.unread;
-    el.style.setProperty("--ssg-focus-color", accent);
-    void el.offsetWidth;
-    el.setAttribute("data-ssg-focus-block", state);
-    focusClearTimer = setTimeout(() => {
-      el.removeAttribute("data-ssg-focus-block");
-      el.style.removeProperty("--ssg-focus-color");
-    }, 2800);
+    scrollTargetIntoPlace(el, block);
+
+    // Claude Desktop's own transcript mount effect often auto-scrolls to the bottom 150-500ms
+    // after switching sessions. Re-check twice unless the user manually scrolls first.
+    if (block === "start") {
+      userScrolledDuringSettle = false;
+      for (const delayMs of [320, 720]) {
+        const tid = setTimeout(() => {
+          if (userScrolledDuringSettle || !el.isConnected) return;
+          const rect = el.getBoundingClientRect();
+          if (rect.top < -16 || rect.top > window.innerHeight * 0.48) {
+            scrollTargetIntoPlace(el, "start");
+          }
+        }, delayMs);
+        settleTimers.push(tid);
+      }
+    }
+
     return true;
   }
 
-  function scheduleLocateAndHighlight(expectedSessionId, state) {
+  function snapshotTranscript() {
+    const rows = document.querySelectorAll("[data-transcript-row]");
+    return {
+      url: location.href,
+      lastRow: rows.length ? rows[rows.length - 1] : null,
+    };
+  }
+
+  function scheduleLocateAndHighlight(expectedSessionId, state, prevSnap = null) {
     clearTimeout(pendingLocateTimer);
+    clearSettleGuards();
     const started = Date.now();
+    const switchingSession = Boolean(
+      expectedSessionId && prevSnap && !prevSnap.url.includes(expectedSessionId)
+    );
     const attempt = () => {
       const urlMatches = !expectedSessionId || location.href.includes(expectedSessionId);
-      const target = findReadingTarget(state);
-      if (urlMatches && target) {
-        // Wait one extra paint after URL match so scroll container height settles
+      const curRows = document.querySelectorAll("[data-transcript-row]");
+      const curLastRow = curRows.length ? curRows[curRows.length - 1] : null;
+      const domChanged = !switchingSession
+        || !prevSnap?.lastRow
+        || !prevSnap.lastRow.isConnected
+        || curLastRow !== prevSnap.lastRow
+        || Date.now() - started >= 420;
+      const target = (urlMatches && domChanged) ? findReadingTarget(state) : null;
+      if (urlMatches && domChanged && target) {
+        // Wait one extra paint after transcript mount so scroll container height settles
         requestAnimationFrame(() => applyFocusHighlight(target, state));
         return;
       }
-      if (Date.now() - started < 2000) {
+      if (Date.now() - started < 2200) {
         pendingLocateTimer = setTimeout(attempt, 90);
-      } else if (target) {
-        applyFocusHighlight(target, state);
+      } else {
+        const fallback = findReadingTarget(state);
+        if (fallback) applyFocusHighlight(fallback, state);
       }
     };
-    pendingLocateTimer = setTimeout(attempt, 120);
+    pendingLocateTimer = setTimeout(attempt, switchingSession ? 160 : 80);
   }
 
   // ---- Navigation & Priority Inbox Queue ----
@@ -936,6 +1058,7 @@ function activate(api) {
     }
     const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
     const sid = sessionIdFromRow(row);
+    const prevSnap = snapshotTranscript();
     requestAnimationFrame(() => {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
       target.removeAttribute("data-ssg-flash");
@@ -944,7 +1067,7 @@ function activate(api) {
       setTimeout(() => target.removeAttribute("data-ssg-flash"), 1200);
       const mainBtn = row.querySelector("[data-row-main-button]");
       if (mainBtn && !target.hasAttribute("data-selected")) mainBtn.click();
-      if (shouldLocate) scheduleLocateAndHighlight(sid, state);
+      if (shouldLocate) scheduleLocateAndHighlight(sid, state, prevSnap);
     });
   }
 
@@ -1115,6 +1238,8 @@ function activate(api) {
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("wheel", onUserManualScroll, { capture: true, passive: true });
+  window.addEventListener("touchmove", onUserManualScroll, { capture: true, passive: true });
   window.addEventListener("blur", onWindowBlur);
 
   function summaryMountHost() {
@@ -1244,12 +1369,17 @@ function activate(api) {
     const target = findReadingTarget(state);
     if (!target) return { ok: false, reason: "no-target" };
     applyFocusHighlight(target, state);
+    const innerCds = target.el.getAttribute("data-cds")
+      || target.el.querySelector?.('[data-cds="UserMessage"], [data-cds="Prose"], [data-cds="AskUserQuestion"]')?.getAttribute("data-cds")
+      || null;
     return {
       ok: true,
       state,
+      anchor: READING_ANCHOR,
+      kind: target.kind || null,
       block: target.block,
       tag: target.el.tagName,
-      cds: target.el.getAttribute("data-cds"),
+      cds: innerCds,
       text: (target.el.innerText || "").trim().slice(0, 60),
     };
   };
@@ -1280,10 +1410,13 @@ function activate(api) {
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("wheel", onUserManualScroll, true);
+    window.removeEventListener("touchmove", onUserManualScroll, true);
     window.removeEventListener("blur", onWindowBlur);
     clearInterval(bgPoll);
     clearTimeout(focusClearTimer);
     clearTimeout(pendingLocateTimer);
+    clearSettleGuards();
     clearTimeout(toastTimer);
     clearTimeout(toastRemoveTimer);
     cancelAnimationFrame(orbitFrame);
