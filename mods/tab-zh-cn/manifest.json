@@ -1,0 +1,43 @@
+{
+  "id": "tab-zh-cn",
+  "name": "Tab 汉化 (ZH-CN)",
+  "version": "1.0.0",
+  "description": "Crash-proof Chinese localization for Claude Desktop tabs, sidebar chrome, and pane headers using in-place leaf Text.nodeValue updates with strict content isolation and automatic error circuit breaker.",
+  "author": "hangvlog",
+  "icon": { "symbol": "character.book.closed.fill", "color": "#10B981" },
+  "main": "main.js",
+  "touches": ["sidebar", "tabs", "header"],
+  "settings": [
+    {
+      "key": "scope",
+      "type": "choice",
+      "label": "Localization scope",
+      "description": "Controls which UI chrome areas are localized. Conversation text, code, terminal and project/session names are always excluded.",
+      "options": [
+        { "value": "tabs-and-sidebar", "label": "Tab + 侧边栏导航 (推荐)" },
+        { "value": "tabs-only", "label": "仅顶部与面板 Tab" },
+        { "value": "full-chrome", "label": "Tab + 侧边栏 + 菜单与设置项" }
+      ],
+      "default": "tabs-and-sidebar"
+    },
+    {
+      "key": "displayMode",
+      "type": "choice",
+      "label": "Display mode",
+      "description": "Show pure Chinese labels or compact bilingual labels.",
+      "options": [
+        { "value": "zh", "label": "纯中文 (如 终端 / 差异 / 定时任务)" },
+        { "value": "bilingual", "label": "中英对照 (如 终端 Terminal)" }
+      ],
+      "default": "zh"
+    },
+    {
+      "key": "showOriginalTooltip",
+      "type": "toggle",
+      "label": "Keep original English in tooltip",
+      "description": "Adds the original English label as a hover tooltip on translated elements that do not already have one.",
+      "default": true
+    }
+  ],
+  "testedOn": "Claude 19.9903.1"
+}

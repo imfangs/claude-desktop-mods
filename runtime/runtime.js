@@ -212,11 +212,34 @@ function claudeDesktopMods(mods, builtAt) {
       || sidebar.rows(section).some((row) => sidebar.rowState(row) === "running"),
   };
 
-  const safely = (mod, fn) => {
+  const MAX_MOD_ERRORS = 3;
+  const errorCounts = new Map();
+  const faulted = new Map();
+  const running = new Map();
+  const modRegistry = new Map();
+
+  const stopMod = (id) => {
+    const stop = running.get(id);
+    if (!stop) return;
+    running.delete(id);
+    stop();
+  };
+
+  const safely = (mod, fn, allowTrip = false) => {
     try {
       fn();
+      if (allowTrip) errorCounts.set(mod.id, 0);
     } catch (error) {
       console.error(`[Claude Desktop Mods] ${mod.id} ${mod.version}:`, error);
+      if (allowTrip) {
+        const next = (errorCounts.get(mod.id) || 0) + 1;
+        errorCounts.set(mod.id, next);
+        if (next >= MAX_MOD_ERRORS) {
+          faulted.set(mod.id, String(error?.message || error));
+          console.warn(`[Claude Desktop Mods] ${mod.id} tripped runtime circuit breaker (${next} errors) and was isolated.`);
+          stopMod(mod.id);
+        }
+      }
     }
   };
 
@@ -226,7 +249,9 @@ function claudeDesktopMods(mods, builtAt) {
   const observer = new MutationObserver(() => {
     pending ??= requestAnimationFrame(() => {
       pending = null;
-      for (const watcher of watchers) safely(watcher.mod, watcher.callback);
+      for (const watcher of [...watchers]) {
+        if (running.has(watcher.mod.id)) safely(watcher.mod, watcher.callback, true);
+      }
     });
   });
   observer.observe(document.body, {
@@ -237,10 +262,10 @@ function claudeDesktopMods(mods, builtAt) {
   });
 
   const liveKey = (mod) => `cdm:${mod.id}:live-settings`;
-  const liveSettings = (mod) => {
+  const liveSettings = (mod, refBuiltAt = builtAt) => {
     try {
       const live = JSON.parse(localStorage.getItem(liveKey(mod)));
-      return live?.at > builtAt ? live.settings : {};
+      return live?.at > refBuiltAt ? live.settings : {};
     } catch {
       return {};
     }
@@ -261,14 +286,16 @@ function claudeDesktopMods(mods, builtAt) {
     return resolved;
   };
 
-  const running = new Map();
-  const start = (mod) => {
+  const start = (mod, refBuiltAt = builtAt) => {
+    modRegistry.set(mod.id, mod);
+    errorCounts.set(mod.id, 0);
+    faulted.delete(mod.id);
     const cleanups = [];
     const storageKey = (key) => `cdm:${mod.id}:${key}`;
     const api = {
       id: mod.id,
       version: mod.version,
-      settings: { ...mod.settings, ...liveSettings(mod) },
+      settings: { ...mod.settings, ...liveSettings(mod, refBuiltAt) },
       assets: resolveAssets(mod),
       sidebar,
       storage: {
@@ -299,34 +326,67 @@ function claudeDesktopMods(mods, builtAt) {
         cleanups.push(fn);
       },
     };
-    const stop = () => cleanups.reverse().forEach((fn) => safely(mod, fn));
+    const stop = () => cleanups.reverse().forEach((fn) => safely(mod, fn, false));
     running.set(mod.id, stop);
     try {
       mod.activate(api);
     } catch (error) {
       console.error(`[Claude Desktop Mods] ${mod.id} ${mod.version} didn't start:`, error);
-      stop();
-      running.delete(mod.id);
+      faulted.set(mod.id, String(error?.message || error));
+      stopMod(mod.id);
     }
   };
-  mods.forEach(start);
+  mods.forEach((mod) => start(mod, builtAt));
+
+  const listRunningMods = () => [...modRegistry.values()]
+    .filter((mod) => running.has(mod.id))
+    .map((mod) => `${mod.id}@${mod.version}`);
 
   window.__cdm = {
-    mods: mods.filter((mod) => running.has(mod.id)).map((mod) => `${mod.id}@${mod.version}`),
+    runtimeVersion: 2,
+    get mods() {
+      return listRunningMods();
+    },
+    get faulted() {
+      return Object.fromEntries(faulted);
+    },
+    upsertMod(mod, modBuiltAt = Date.now()) {
+      if (!mod || !mod.id || typeof mod.activate !== "function") {
+        return { ok: false, error: "invalid mod payload" };
+      }
+      stopMod(mod.id);
+      start(mod, modBuiltAt);
+      const ok = running.has(mod.id);
+      return {
+        ok,
+        id: mod.id,
+        version: mod.version,
+        mods: listRunningMods(),
+        error: ok ? null : (faulted.get(mod.id) || "activate failed"),
+      };
+    },
+    removeMod(id) {
+      stopMod(id);
+      modRegistry.delete(id);
+      errorCounts.delete(id);
+      faulted.delete(id);
+      return { ok: true, id, mods: listRunningMods() };
+    },
     configure(changes) {
       for (const [id, settings] of Object.entries(changes)) {
-        const mod = mods.find((m) => m.id === id);
+        const mod = modRegistry.get(id);
         if (!mod) continue;
         const live = { ...liveSettings(mod), ...settings };
         localStorage.setItem(liveKey(mod), JSON.stringify({ at: Date.now(), settings: live }));
-        running.get(id)?.();
+        stopMod(id);
         start(mod);
       }
     },
     destroy() {
       observer.disconnect();
       cancelAnimationFrame(pending);
-      [...running.values()].reverse().forEach((stop) => stop());
+      [...running.keys()].reverse().forEach(stopMod);
+      modRegistry.clear();
     },
   };
 }

@@ -451,8 +451,15 @@ final class Model: ObservableObject {
         }
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("local.claude-desktop-mods.hot-reload"), object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in await self?.hotReloadMods() }
+        ) { [weak self] note in
+            let modId = (note.object as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task { @MainActor in
+                if let modId, !modId.isEmpty {
+                    await self?.hotReloadSingleMod(modId)
+                } else {
+                    await self?.hotReloadMods()
+                }
+            }
         }
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("local.claude-desktop-mods.verify"), object: nil, queue: .main
@@ -735,6 +742,13 @@ final class Model: ObservableObject {
         var assetsText: String?
         let needPrimeAssets = !hotAssetsPrimed && !(snippetInstalled && ranMods) && !enabledMods.isEmpty
         if !enabledMods.isEmpty {
+            // When assets are already primed and multiple mods are enabled, upgrade via small
+            // O(1) payloads (10 KB runtime + one mod at a time, <=50 KB each) so CodeMirror paste
+            // stays under ~260ms even with dozens of mods installed.
+            if !needPrimeAssets {
+                let ok = await hotReloadIncrementalAll(enabledMods)
+                if ok { return }
+            }
             busy = "Bundling mods…"
             // Always use the compact JS bundle (~68 KB) for top-level DevTools Console execution
             // (zero eval -> bypasses page CSP), and prime large JSON assets once via JSON.parse.
@@ -897,9 +911,9 @@ final class Model: ObservableObject {
                     }
                 }
 
-                // Step 2: paste the compact JS bundle (~68 KB) directly at Console top level (bypasses CSP).
+                // Step 2: paste the compact JS bundle directly at Console top level (bypasses CSP).
                 let wrapped = "copy(JSON.stringify((() => { try {\n\(code)\nreturn { ok: true, mods: window.__cdm?.mods ?? [] }; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
-                var ack = await runSnippet(wrapped, pasteDelayMs: 520, expectPrefix: "{", waitTimeoutMs: 6000)
+                var ack = await runSnippet(wrapped, pasteDelayMs: 950, expectPrefix: "{", waitTimeoutMs: 8000)
                 if ack == nil && assetsText == nil {
                     await unlockSelfXss()
                     ack = await runSnippet(wrapped, pasteDelayMs: 450, expectPrefix: "{", waitTimeoutMs: 6000)
@@ -957,6 +971,228 @@ final class Model: ObservableObject {
         message = bundleText == nil
             ? "Mods stopped in Claude (no restart)."
             : "Hot-reloaded in Claude (\(kb) KB, no restart)."
+    }
+
+    /// Re-initializes runtime v2 (~10 KB) and loads each enabled mod individually (~10-50 KB each)
+    /// so full hot reload scales to dozens of mods without giant monolithic Console pastes.
+    private func hotReloadIncrementalAll(_ enabledMods: [ModInfo]) async -> Bool {
+        busy = "Bundling runtime…"
+        let rtBuild = await runScript("install.py", arguments: ["--hot-runtime"])
+        let rtURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-runtime.js")
+        guard rtBuild == "Done.",
+              let rtCode = try? String(contentsOf: rtURL, encoding: .utf8),
+              !rtCode.isEmpty else {
+            return false
+        }
+
+        let pasteSnapshot = PasteboardSnapshot.capture()
+        var rtOk = false
+        let sentinel = "__CDM_RT_SENTINEL__"
+        let rtSent = await inDevTools("Loading runtime v2…") { pid, devTools in
+            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
+            guard console.ok else { return false }
+            let pb = NSPasteboard.general
+            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
+            let wrapped = "copy(JSON.stringify((() => { try {\n\(rtCode)\nreturn { ok: true, rv: window.__cdm?.runtimeVersion ?? 0 }; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
+            pb.clearContents()
+            pb.setString(wrapped, forType: .string)
+            Automation.press(Key.v, .maskCommand, to: pid)
+            try? await Task.sleep(for: .milliseconds(260))
+            guard Automation.isFocused(devTools, of: pid) else { return false }
+            pb.clearContents()
+            pb.setString(sentinel, forType: .string)
+            Automation.press(Key.enter, to: pid)
+            var ack: String?
+            _ = await waitUntil(timeout: .milliseconds(4000), interval: .milliseconds(30)) {
+                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
+                ack = cur
+                return true
+            }
+            if let ack, ack.contains("\"ok\":true") {
+                rtOk = true
+                return true
+            }
+            return false
+        }
+        pasteSnapshot.restore()
+        guard rtSent, rtOk else {
+            log("Incremental runtime reload failed; falling back to monolithic bundle.")
+            return false
+        }
+
+        var loaded: [String] = []
+        var totalBytes = rtCode.utf8.count
+        for mod in enabledMods {
+            try? await Task.sleep(for: .milliseconds(420))
+            var ok = await injectSingleModPayload(mod.id, recordTotal: &totalBytes)
+            if !ok {
+                try? await Task.sleep(for: .milliseconds(500))
+                ok = await injectSingleModPayload(mod.id, recordTotal: &totalBytes)
+            }
+            if ok { loaded.append("\(mod.id)@\(mod.version)") }
+        }
+        guard loaded.count == enabledMods.count else {
+            log("Hot reload failed: incremental loaded \(loaded.count)/\(enabledMods.count) mods")
+            return true
+        }
+        selfXssCleared = true
+        hotAssetsPrimed = true
+        ranMods = true
+        snippetTakesLiveSettings = true
+        let versions = Dictionary(uniqueKeysWithValues: enabledMods.map { ($0.id, $0.version) })
+        hotLoadedVersions = versions
+        loadedVersions = versions
+        appliedSettings = modSettings
+        needsPersistOnQuit = true
+        let kb = max(1, totalBytes / 1024)
+        log("Hot-reloaded mods (incremental, \(kb) KB): \(loaded.joined(separator: ", "))")
+        message = "Hot-reloaded \(loaded.count) mods (incremental, no restart)."
+        return true
+    }
+
+    private func injectSingleModPayload(_ modId: String, recordTotal: inout Int) async -> Bool {
+        let buildOutput = await runScript("install.py", arguments: ["--hot-mod", modId])
+        let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-mod-\(modId).js")
+        guard buildOutput == "Done.",
+              let code = try? String(contentsOf: bundleURL, encoding: .utf8),
+              !code.isEmpty else {
+            return false
+        }
+        recordTotal += code.utf8.count
+        let pasteSnapshot = PasteboardSnapshot.capture()
+        var modOk = false
+        let sentinel = "__CDM_MOD_SENTINEL__"
+        let sent = await inDevTools("Loading \(modId)…") { pid, devTools in
+            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
+            guard console.ok else { return false }
+            let pb = NSPasteboard.general
+            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
+            let wrapped = "copy(JSON.stringify((() => { try { return \(code); } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
+            pb.clearContents()
+            pb.setString(wrapped, forType: .string)
+            Automation.press(Key.v, .maskCommand, to: pid)
+            let delayMs = code.utf8.count > 35_000 ? 360 : 260
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard Automation.isFocused(devTools, of: pid) else { return false }
+            pb.clearContents()
+            pb.setString(sentinel, forType: .string)
+            Automation.press(Key.enter, to: pid)
+            var ack: String?
+            _ = await waitUntil(timeout: .milliseconds(4500), interval: .milliseconds(30)) {
+                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
+                ack = cur
+                return true
+            }
+            if let ack, ack.contains("\"ok\":true") {
+                modOk = true
+                return true
+            }
+            return false
+        }
+        pasteSnapshot.restore()
+        return sent && modOk
+    }
+
+    /// Incrementally hot-reloads a single mod (O(1) payload, ~10-60 KB) via runtime v2's
+    /// window.__cdm.upsertMod / removeMod without restarting other running mods.
+    func hotReloadSingleMod(_ modId: String) async {
+        guard developerMode else {
+            message = "Turn on Developer Mode once (Restart Claude) before hot reloading."
+            return
+        }
+        guard claudeRunning else {
+            message = "Open Claude first."
+            return
+        }
+        loadMods()
+        save()
+
+        busy = "Bundling \(modId)…"
+        let buildOutput = await runScript("install.py", arguments: ["--hot-mod", modId])
+        let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-mod-\(modId).js")
+        guard buildOutput == "Done.",
+              let code = try? String(contentsOf: bundleURL, encoding: .utf8),
+              !code.isEmpty else {
+            busy = nil
+            message = buildOutput == "Done." ? "Couldn't read single-mod bundle." : buildOutput
+            log("Hot reload failed: \(message ?? "unknown") [single-build:\(modId)]")
+            return
+        }
+
+        let pasteSnapshot = PasteboardSnapshot.capture()
+        var needFullReload = false
+        var verifiedMods: [String]?
+        var execError: String?
+        var stepLog = "single(\(modId))"
+        let sentinel = "__CDM_SINGLE_SENTINEL__"
+
+        let sent = await inDevTools("Hot-reloading \(modId)…") { pid, devTools in
+            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
+            stepLog += " -> \(console.detail)"
+            guard console.ok else { return false }
+
+            let pb = NSPasteboard.general
+            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
+            let wrapped = "copy(JSON.stringify((() => { try { return \(code); } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
+            pb.clearContents()
+            pb.setString(wrapped, forType: .string)
+            Automation.press(Key.v, .maskCommand, to: pid)
+            try? await Task.sleep(for: .milliseconds(260))
+            guard Automation.isFocused(devTools, of: pid) else { return false }
+            pb.clearContents()
+            pb.setString(sentinel, forType: .string)
+            Automation.press(Key.enter, to: pid)
+
+            var ack: String?
+            _ = await waitUntil(timeout: .milliseconds(4000), interval: .milliseconds(30)) {
+                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
+                ack = cur
+                return true
+            }
+            stepLog += " -> ack=\(ack != nil)"
+            guard let ack, let data = ack.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return false
+            }
+            if obj["needFullReload"] as? Bool == true {
+                needFullReload = true
+                return true
+            }
+            if obj["ok"] as? Bool == true {
+                verifiedMods = obj["mods"] as? [String] ?? []
+                return true
+            }
+            execError = obj["error"] as? String ?? "unknown error"
+            stepLog += " -> execError(\(execError ?? ""))"
+            return false
+        }
+        pasteSnapshot.restore()
+
+        if sent && needFullReload {
+            log("Single-mod reload (\(modId)) requires runtime v2; falling back to full hot reload.")
+            await hotReloadMods()
+            return
+        }
+
+        Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
+        guard sent, let confirmed = verifiedMods else {
+            if let execError { message = "Hot reload error: \(execError.prefix(120))" }
+            log("Hot reload failed: \(message ?? "unknown") [\(stepLog)]")
+            return
+        }
+
+        selfXssCleared = true
+        ranMods = true
+        snippetTakesLiveSettings = true
+        let enabledMods = installed.filter(isOn)
+        let versions = Dictionary(uniqueKeysWithValues: enabledMods.map { ($0.id, $0.version) })
+        hotLoadedVersions = versions
+        loadedVersions = versions
+        appliedSettings = modSettings
+        needsPersistOnQuit = true
+        let kb = max(1, code.utf8.count / 1024)
+        log("Hot-reloaded mod \(modId) (\(kb) KB): \(confirmed.joined(separator: ", "))")
+        message = "Hot-reloaded \(modId) (\(kb) KB, no restart)."
     }
 
     /// Reads live runtime/mod DOM state out of Claude's DevTools Console into /tmp/cdm-verify.json
@@ -1021,6 +1257,8 @@ final class Model: ObservableObject {
             ok: true,
             at: new Date().toISOString(),
             url: location.href,
+            runtimeVersion: window.__cdm?.runtimeVersion ?? 1,
+            faulted: window.__cdm?.faulted ?? {},
             mods: window.__cdm?.mods ?? null,
             hasAssetsCache: Boolean(window.__cdmAssets && Object.keys(window.__cdmAssets).length),
             colorTabBlocks: document.querySelectorAll('[data-ct-section]').length,
@@ -1032,6 +1270,7 @@ final class Model: ObservableObject {
             focusTest,
             topicBoard,
             recentSessions: window.__cdmRecentDebug?.() ?? null,
+            tabZhCn: window.__cdmTabZhDebug?.() ?? null,
             pills,
             styledRowCount: styledRows.length,
             styledRows,

@@ -129,6 +129,59 @@ return activate;
   }}"""
 
 
+def compact_hot_js(code):
+    """Strip blank lines, full-line // comments, and leading indentation for fast DevTools Console paste."""
+    out = []
+    for line in code.splitlines():
+        s = line.strip()
+        if not s or s.startswith("//"):
+            continue
+        out.append(s)
+    return "\n".join(out) + "\n"
+
+
+def build_runtime_only_bundle():
+    ts = int(time.time() * 1000)
+    body = f"({read_text(os.path.join(HERE, 'runtime', 'runtime.js'))})([], {ts});"
+    compacted = compact_hot_js(body)
+    target = os.path.join(HERE, "dist", "cdm-runtime.js")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "w") as f:
+        f.write(compacted)
+    return compacted, target
+
+
+def build_single_mod_bundle(mod_id):
+    installed = load_settings()["mods"]
+    mod_map = {manifest["id"]: (folder, manifest) for folder, manifest in load_mods()}
+    if mod_id not in mod_map:
+        sys.exit(f"Unknown mod: {mod_id}")
+    folder, manifest = mod_map[mod_id]
+    entry = installed.get(mod_id, {})
+    ts = int(time.time() * 1000)
+    if entry.get("enabled"):
+        mod_js = bundle_mod(folder, manifest, entry.get("settings", {}), reuse_large_assets=True)
+        body = (
+            "(() => {\n"
+            "if (!window.__cdm?.upsertMod) return { ok: false, needFullReload: true };\n"
+            f"return window.__cdm.upsertMod({mod_js}, {ts});\n"
+            "})()"
+        )
+    else:
+        body = (
+            "(() => {\n"
+            "if (!window.__cdm?.removeMod) return { ok: false, needFullReload: true };\n"
+            f"return window.__cdm.removeMod({json.dumps(mod_id)});\n"
+            "})()"
+        )
+    compacted = compact_hot_js(body)
+    target = os.path.join(HERE, "dist", f"cdm-mod-{mod_id}.js")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "w") as f:
+        f.write(compacted)
+    return compacted, target
+
+
 def build_bundle(reuse_large_assets=False, output_path=None):
     installed = load_settings()["mods"]
     enabled = [(folder, manifest) for folder, manifest in load_mods()
@@ -144,6 +197,8 @@ def build_bundle(reuse_large_assets=False, output_path=None):
   {bundled}
 ], {int(time.time() * 1000)});
 """
+    if reuse_large_assets:
+        bundle = compact_hot_js(bundle)
     target = output_path or (HOT_BUNDLE if reuse_large_assets else BUNDLE)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, "w") as f:
@@ -208,7 +263,20 @@ def install_snippet(data, bundle):
 
 
 def main():
-    args = set(sys.argv[1:])
+    argv = sys.argv[1:]
+    args = set(argv)
+    if "--hot-runtime" in argv:
+        compacted, target = build_runtime_only_bundle()
+        print(f"Bundled runtime only ({len(compacted) // 1024} KB) -> {target}")
+        return
+    if "--hot-mod" in argv:
+        idx = argv.index("--hot-mod")
+        if idx + 1 >= len(argv):
+            sys.exit("Usage: install.py --hot-mod <mod-id>")
+        mod_id = argv[idx + 1]
+        compacted, target = build_single_mod_bundle(mod_id)
+        print(f"Bundled single mod {mod_id} ({len(compacted) // 1024} KB) -> {target}")
+        return
     if "--bundle-only" in args or "--hot-bundle" in args:
         reuse = "--hot-bundle" in args
         bundle, enabled = build_bundle(reuse_large_assets=reuse)

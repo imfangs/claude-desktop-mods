@@ -2,9 +2,9 @@
 """Closed-loop dev driver for Claude Desktop Mods (no restart needed).
 
 Usage:
-  python3 dev_loop.py reload   # Hot-reload latest runtime + enabled mods into running Claude
-  python3 dev_loop.py verify   # Read live DOM & React Fiber status state from Claude into JSON
-  python3 dev_loop.py all      # Run reload, then verify and print structured report
+  python3 dev_loop.py reload [mod-id]  # Hot-reload all mods, or incrementally reload a single mod
+  python3 dev_loop.py verify           # Read live DOM & React Fiber status state from Claude into JSON
+  python3 dev_loop.py all [mod-id]     # Run reload (full or single mod), then verify
 """
 import ctypes
 import json
@@ -23,7 +23,7 @@ NOTIF_VERIFY = "local.claude-desktop-mods.verify"
 NOTIF_IMPORT_TOPICS = "local.claude-desktop-mods.import-topics"
 
 
-def post_distributed_notification(name: str) -> None:
+def post_distributed_notification(name: str, obj: str | None = None) -> None:
     cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
     cf.CFNotificationCenterGetDistributedCenter.restype = ctypes.c_void_p
     cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
@@ -36,8 +36,11 @@ def post_distributed_notification(name: str) -> None:
     center = cf.CFNotificationCenterGetDistributedCenter()
     kCFStringEncodingUTF8 = 0x08000100
     cf_name = cf.CFStringCreateWithCString(None, name.encode("utf-8"), kCFStringEncodingUTF8)
-    cf.CFNotificationCenterPostNotification(center, cf_name, None, None, True)
+    cf_obj = cf.CFStringCreateWithCString(None, obj.encode("utf-8"), kCFStringEncodingUTF8) if obj else None
+    cf.CFNotificationCenterPostNotification(center, cf_name, cf_obj, None, True)
     cf.CFRelease(cf_name)
+    if cf_obj:
+        cf.CFRelease(cf_obj)
 
 
 def ensure_app_running() -> None:
@@ -46,10 +49,10 @@ def ensure_app_running() -> None:
         sys.exit("Claude Desktop Mods.app is not running. Launch it first.")
 
 
-def run_reload(timeout: float = 25.0) -> str:
+def run_reload(mod_id: str | None = None, timeout: float = 25.0) -> str:
     ensure_app_running()
     before_size = LOG_PATH.stat().st_size if LOG_PATH.exists() else 0
-    post_distributed_notification(NOTIF_RELOAD)
+    post_distributed_notification(NOTIF_RELOAD, mod_id)
     deadline = time.time() + timeout
     while time.time() < deadline:
         if LOG_PATH.exists() and LOG_PATH.stat().st_size > before_size:
@@ -57,7 +60,7 @@ def run_reload(timeout: float = 25.0) -> str:
                 f.seek(before_size)
                 added = f.read().decode("utf-8", "ignore").strip()
             for line in added.splitlines():
-                if "Hot-reloaded mods" in line or "Hot reload failed" in line:
+                if "Hot-reloaded mod" in line or "Hot reload failed" in line:
                     print(line)
                     if "Hot reload failed" in line:
                         sys.exit(1)
@@ -114,20 +117,21 @@ def run_import_topics(src_path: str, timeout: float = 20.0) -> dict:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "all"
+    arg = sys.argv[2] if len(sys.argv) > 2 else None
     if cmd == "reload":
-        run_reload()
+        run_reload(arg)
     elif cmd == "verify":
         run_verify()
     elif cmd == "all":
-        run_reload()
-        time.sleep(0.8)
+        run_reload(arg)
+        time.sleep(1.5)
         run_verify()
     elif cmd == "import-topics":
-        if len(sys.argv) < 3:
+        if not arg:
             sys.exit("Usage: python3 dev_loop.py import-topics <path-to-json>")
-        run_import_topics(sys.argv[2])
+        run_import_topics(arg)
     else:
-        sys.exit(f"Unknown command: {cmd} (use reload | verify | all | import-topics <json>)")
+        sys.exit(f"Unknown command: {cmd} (use reload [mod-id] | verify | all [mod-id] | import-topics <json>)")
 
 
 if __name__ == "__main__":
