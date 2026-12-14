@@ -208,8 +208,19 @@ function activate(api) {
       display: flex; flex-direction: column;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", system-ui, sans-serif;
       -webkit-font-smoothing: antialiased;
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
       animation: tb-fade-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
       overflow: hidden;
+    }
+    [data-tb-overlay] button,
+    [data-tb-overlay] input,
+    [data-tb-overlay] .tb-seg,
+    [data-tb-overlay] .tb-btn,
+    [data-tb-overlay] .tb-tile,
+    [data-tb-overlay] .tb-pool-card {
+      -webkit-app-region: no-drag !important;
+      app-region: no-drag !important;
     }
     @keyframes tb-fade-in {
       from { opacity: 0; transform: translateY(6px); }
@@ -253,13 +264,24 @@ function activate(api) {
       border-left: 1px solid var(--tb-line);
     }
 
-    /* Header bar */
+    /* Header bar (top padding clears macOS Electron titlebar drag strip so buttons are 100% clickable) */
     .tb-header {
+      position: relative; z-index: 5;
       display: flex; align-items: center; gap: 12px; flex-shrink: 0;
-      padding: 16px 26px 14px;
+      padding: 40px 26px 14px;
       border-bottom: 1px solid var(--tb-line);
-      background: color-mix(in srgb, var(--tb-surface) 76%, transparent);
+      background: color-mix(in srgb, var(--tb-surface) 82%, transparent);
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      -webkit-app-region: no-drag;
+      app-region: no-drag;
+    }
+    .tb-header::before {
+      /* Thin top drag handle so the user can still drag the Claude window from the very top edge */
+      content: "";
+      position: absolute; top: 0; left: 0; right: 0; height: 28px;
+      -webkit-app-region: drag;
+      app-region: drag;
+      pointer-events: none;
     }
     .tb-brand { display: flex; align-items: center; gap: 10px; }
     .tb-brand-mark {
@@ -271,26 +293,33 @@ function activate(api) {
     .tb-brand-mark i { border-radius: 2px; display: block; }
     .tb-title { font-size: 16px; font-weight: 650; letter-spacing: -0.015em; }
     .tb-subtitle { font-size: 12px; color: var(--tb-muted); margin-top: 1px; }
-    .tb-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .tb-actions {
+      margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      position: relative; z-index: 6;
+    }
 
     .tb-seg {
-      display: inline-flex; padding: 2.5px; border-radius: 9px;
+      display: inline-flex; padding: 3px; border-radius: 9px;
       background: var(--tb-surface-2); border: 1px solid var(--tb-line);
+      user-select: none;
     }
     .tb-seg button {
-      all: unset; cursor: pointer; padding: 4px 9px; border-radius: 6.5px;
-      font-size: 11.5px; font-weight: 500; color: var(--tb-muted);
+      all: unset; box-sizing: border-box; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 5px 11px; min-height: 26px; border-radius: 6.5px;
+      font-size: 12px; font-weight: 500; color: var(--tb-muted);
       transition: background-color 120ms ease, color 120ms ease;
     }
+    .tb-seg button:hover { color: var(--tb-ink); }
     .tb-seg button[data-active="1"] {
       background: var(--tb-surface); color: var(--tb-ink);
       box-shadow: 0 1px 3px rgba(0,0,0,0.12);
     }
     .tb-btn {
       all: unset; box-sizing: border-box; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 6px 12px; border-radius: 8px;
-      font-size: 12px; font-weight: 550;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 6px 13px; min-height: 30px; border-radius: 8px;
+      font-size: 12px; font-weight: 550; user-select: none;
       color: var(--tb-ink); background: var(--tb-surface);
       border: 1px solid var(--tb-line);
       transition: background-color 120ms ease, transform 90ms ease, border-color 120ms ease;
@@ -616,8 +645,20 @@ function activate(api) {
   let searchQuery = "";
   let poolFilter = "all"; // "all" | "active"
   let draggingKey = null;
+  let isPointerDown = false;
+  let pointerInHeader = false;
+  let openedHref = "";
+  let openedSelectedKey = "";
   let boardRev = 0;
   let lastRenderSig = "";
+
+  function currentSelectedRowKey() {
+    for (const row of sidebar.rows()) {
+      const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
+      if (target.hasAttribute("data-selected")) return row.getAttribute("data-row-key") || "";
+    }
+    return "";
+  }
 
   function persist() {
     boardRev += 1;
@@ -975,9 +1016,11 @@ function activate(api) {
           <button type="button" data-val="night" data-active="${board.appearance === "night" ? "1" : "0"}">静夜</button>
         </div>
         <button type="button" class="tb-btn primary" data-tb-new>+ 新建 Topic</button>
-        <button type="button" class="tb-btn" data-tb-close>返回对话 (Esc)</button>
+        <button type="button" class="tb-btn" data-tb-close title="关闭面板（也可直接点击左侧任意会话切回）">关闭</button>
       </div>
     `;
+    header.addEventListener("pointerenter", () => { pointerInHeader = true; });
+    header.addEventListener("pointerleave", () => { pointerInHeader = false; });
     header.querySelectorAll("[data-tb-layout-seg] button").forEach((b) => {
       b.addEventListener("click", () => { board.layout = b.dataset.val; persist(); renderBoard(); });
     });
@@ -1322,9 +1365,11 @@ function activate(api) {
   function openBoard() {
     if (isOpen) return;
     isOpen = true;
+    openedHref = location.href;
+    openedSelectedKey = currentSelectedRowKey();
+    pointerInHeader = false;
     overlayEl = document.createElement("div");
     overlayEl.setAttribute("data-tb-overlay", "");
-    overlayEl.setAttribute("role", "dialog");
     overlayEl.setAttribute("aria-label", "Topic Board");
     document.body.appendChild(overlayEl);
     renderBoard();
@@ -1334,6 +1379,7 @@ function activate(api) {
   function closeBoard() {
     if (!isOpen) return;
     isOpen = false;
+    pointerInHeader = false;
     closeModal();
     closeAssignMenu();
     overlayEl?.remove();
@@ -1343,6 +1389,40 @@ function activate(api) {
 
   function toggleBoard() {
     isOpen ? closeBoard() : openBoard();
+  }
+
+  // Close Topic Board seamlessly whenever the user clicks another session / navigation item
+  // in the sidebar, uses Recent Sessions, status summary pills, or jumps via triage shortcut.
+  function onDocumentPointerDown(e) {
+    isPointerDown = true;
+    if (!isOpen) return;
+    const target = e.target;
+    if (!target || overlayEl?.contains(target) || modalEl?.contains(target) || assignMenuEl?.contains(target)) return;
+    if (target.closest?.("[data-tb-entry]")) return;
+    const navTrigger = target.closest?.(
+      '[data-row-key^="code:"], [data-row-key^="scheduled-task:"], [data-row-main-button], '
+      + '[data-ssg-pill], [data-ssg-next-btn], [data-rs-key], '
+      + 'a[href*="/new"], a[href*="/chat/"], a[href*="/code/"], [data-testid*="new-session"], [data-testid*="new-chat"]'
+    );
+    if (navTrigger) {
+      // Let Claude's own click handler run, then close the board immediately without locking.
+      requestAnimationFrame(() => closeBoard());
+    }
+  }
+
+  function onDocumentPointerUp() {
+    isPointerDown = false;
+  }
+
+  function checkExternalNavigation() {
+    if (!isOpen) return false;
+    const curHref = location.href;
+    const curSel = currentSelectedRowKey();
+    if ((openedHref && curHref !== openedHref) || (curSel && curSel !== openedSelectedKey)) {
+      closeBoard();
+      return true;
+    }
+    return false;
   }
 
   // ---- Sidebar Entry Button ----
@@ -1428,6 +1508,11 @@ function activate(api) {
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("resize", onResize);
+  window.addEventListener("pointerdown", onDocumentPointerDown, true);
+  window.addEventListener("pointerup", onDocumentPointerUp, true);
+  window.addEventListener("pointercancel", onDocumentPointerUp, true);
+  window.addEventListener("popstate", checkExternalNavigation);
+  window.addEventListener("hashchange", checkExternalNavigation);
 
   function importBoard(data, { openAfter = false } = {}) {
     if (!data || typeof data !== "object") return { ok: false, error: "invalid payload" };
@@ -1481,16 +1566,29 @@ function activate(api) {
 
   function tick() {
     updateEntry();
-    if (isOpen && !draggingKey && !modalEl && !assignMenuEl) renderBoard(false);
+    if (checkExternalNavigation()) return;
+    if (isOpen && !draggingKey && !isPointerDown && !pointerInHeader && !modalEl && !assignMenuEl) {
+      renderBoard(false);
+    }
+  }
+
+  function onPageMutation() {
+    updateEntry();
+    checkExternalNavigation();
   }
 
   const poll = setInterval(tick, 2200);
-  api.watch(updateEntry);
+  api.watch(onPageMutation);
   api.onCleanup(() => {
     clearInterval(poll);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("resize", onResize);
+    window.removeEventListener("pointerdown", onDocumentPointerDown, true);
+    window.removeEventListener("pointerup", onDocumentPointerUp, true);
+    window.removeEventListener("pointercancel", onDocumentPointerUp, true);
+    window.removeEventListener("popstate", checkExternalNavigation);
+    window.removeEventListener("hashchange", checkExternalNavigation);
     delete window.__cdmTopicBoard;
     closeBoard();
     entryEl?.remove();
