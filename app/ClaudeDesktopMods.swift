@@ -733,7 +733,7 @@ final class Model: ObservableObject {
         let enabledMods = installed.filter(isOn)
         var bundleText: String?
         var assetsText: String?
-        let needPrimeAssets = !hotAssetsPrimed && !enabledMods.isEmpty
+        let needPrimeAssets = !hotAssetsPrimed && !(snippetInstalled && ranMods) && !enabledMods.isEmpty
         if !enabledMods.isEmpty {
             busy = "Bundling mods…"
             // Always use the compact JS bundle (~68 KB) for top-level DevTools Console execution
@@ -899,7 +899,7 @@ final class Model: ObservableObject {
 
                 // Step 2: paste the compact JS bundle (~68 KB) directly at Console top level (bypasses CSP).
                 let wrapped = "copy(JSON.stringify((() => { try {\n\(code)\nreturn { ok: true, mods: window.__cdm?.mods ?? [] }; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
-                var ack = await runSnippet(wrapped, pasteDelayMs: 420, expectPrefix: "{", waitTimeoutMs: 6000)
+                var ack = await runSnippet(wrapped, pasteDelayMs: 520, expectPrefix: "{", waitTimeoutMs: 6000)
                 if ack == nil && assetsText == nil {
                     await unlockSelfXss()
                     ack = await runSnippet(wrapped, pasteDelayMs: 450, expectPrefix: "{", waitTimeoutMs: 6000)
@@ -1031,6 +1031,7 @@ final class Model: ObservableObject {
             shortcuts,
             focusTest,
             topicBoard,
+            recentSessions: window.__cdmRecentDebug?.() ?? null,
             pills,
             styledRowCount: styledRows.length,
             styledRows,

@@ -1,0 +1,78 @@
+{
+  "id": "recent-sessions",
+  "name": "Recent Sessions",
+  "version": "1.0.1",
+  "description": "Adds a Codex-style Recent Sessions button at the top of the sidebar showing recently active chats filtered by time range (Today / 3d / 7d / All), each with a colored project tag pill.",
+  "author": "hangvlog",
+  "icon": { "symbol": "alarm.fill", "color": "#F59E0B" },
+  "main": "main.js",
+  "touches": ["sidebar"],
+  "settings": [
+    {
+      "key": "defaultTimeRange",
+      "type": "choice",
+      "label": "Default time range",
+      "description": "Which time window of recent sessions is shown by default when opening the view.",
+      "options": [
+        { "value": "today", "label": "今天 (Today)" },
+        { "value": "3d", "label": "近 3 天 (Last 3 days)" },
+        { "value": "7d", "label": "近 7 天 (Last 7 days)" },
+        { "value": "all", "label": "全部 (All)" }
+      ],
+      "default": "today"
+    },
+    {
+      "key": "viewMode",
+      "type": "choice",
+      "label": "View mode",
+      "description": "Switch the sidebar in place (like Codex) or open a floating panel beside the sidebar.",
+      "options": [
+        { "value": "inline", "label": "左侧栏原地切换 (Codex 风格)" },
+        { "value": "overlay", "label": "右侧浮层面板" }
+      ],
+      "default": "inline"
+    },
+    {
+      "key": "sortMode",
+      "type": "choice",
+      "label": "Default sort order",
+      "description": "Order recent sessions purely by latest activity timestamp, or pin currently active ones first.",
+      "options": [
+        { "value": "recent", "label": "按最近活跃时间倒序" },
+        { "value": "active-first", "label": "进行中/待处理优先，再按时间" }
+      ],
+      "default": "recent"
+    },
+    {
+      "key": "toggleShortcut",
+      "type": "shortcut",
+      "label": "Toggle Recent Sessions shortcut",
+      "description": "Shortcut to open or close the Recent Sessions list.",
+      "default": "Alt+KeyR"
+    },
+    {
+      "key": "maxItems",
+      "type": "number",
+      "label": "Max recent sessions shown",
+      "description": "How many recent sessions to show before the \"Show more\" button.",
+      "min": 10,
+      "max": 100,
+      "default": 30
+    },
+    {
+      "key": "showProjectTag",
+      "type": "toggle",
+      "label": "Show project tag pill",
+      "description": "Displays a colored project label right after each session title.",
+      "default": true
+    },
+    {
+      "key": "showRelativeTime",
+      "type": "toggle",
+      "label": "Show relative activity time",
+      "description": "Displays compact elapsed time (e.g. 刚刚, 3m, 2h) on the right side of each row.",
+      "default": true
+    }
+  ],
+  "testedOn": "Claude 19.9903.1"
+}
