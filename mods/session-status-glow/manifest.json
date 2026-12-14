@@ -1,7 +1,7 @@
 {
   "id": "session-status-glow",
   "name": "Session Status Glow",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread → running → background) landing on your latest query with float highlight, sticky summary bar, timers, and animations.",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },
@@ -42,8 +42,9 @@
     {
       "key": "triageShortcut",
       "type": "shortcut",
-      "label": "Next inbox session shortcut",
-      "description": "Click to record any key combo, solo tap modifier (e.g. Left ⌥) or double-tap modifier (e.g. 2× Left ⌥). Cycles Failed → Waiting → Unread → Running → Background.",
+      "maxCount": 3,
+      "label": "Next inbox session shortcuts",
+      "description": "Up to 3 shortcuts active at once (1 by default; click + to add up to 2 extra). Supports combos, solo modifier taps (e.g. Right ⌘) or double-tap modifiers. Cycles Failed → Waiting → Unread → Running → Background.",
       "default": "Alt+Backquote"
     },
     {

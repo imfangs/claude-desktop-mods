@@ -125,8 +125,35 @@ function activate(api) {
     return spec;
   }
 
-  const PARSED_SHORTCUT = parseShortcutSpec(SHORTCUT);
-  const SHORTCUT_LABEL = PARSED_SHORTCUT?.label || "";
+  function parseShortcutList(raw, maxCount = 3) {
+    const tokens = Array.isArray(raw)
+      ? raw.map((s) => String(s || "").trim())
+      : String(raw || "").split(",").map((s) => s.trim());
+    const list = [];
+    const seen = new Set();
+    for (const token of tokens) {
+      const spec = parseShortcutSpec(token);
+      if (!spec) continue;
+      const canon = spec.kind === "combo"
+        ? `combo:${spec.ctrl ? 1 : 0}${spec.alt ? 1 : 0}${spec.shift ? 1 : 0}${spec.meta ? 1 : 0}:${spec.code}`
+        : `${spec.kind}:${spec.code}`;
+      if (seen.has(canon)) continue;
+      seen.add(canon);
+      list.push(spec);
+      if (list.length >= maxCount) break;
+    }
+    return list;
+  }
+
+  const PARSED_SHORTCUTS = parseShortcutList(SHORTCUT, 3);
+  const SOLO_OR_DOUBLE_MODS = PARSED_SHORTCUTS.filter((s) => s.kind === "solo-mod" || s.kind === "double-mod");
+  const COMBO_SHORTCUTS = PARSED_SHORTCUTS.filter((s) => s.kind === "combo");
+  const SHORTCUT_LABELS = PARSED_SHORTCUTS.map((s) => s.label);
+  const SHORTCUT_LABEL = SHORTCUT_LABELS[0] || "";
+  const ALL_SHORTCUTS_LABEL = SHORTCUT_LABELS.join(" / ");
+  const NEXT_BTN_SHORTCUT_LABEL = SHORTCUT_LABELS.length <= 1
+    ? SHORTCUT_LABEL
+    : (ALL_SHORTCUTS_LABEL.length <= 10 ? ALL_SHORTCUTS_LABEL : `${SHORTCUT_LABELS[0]} +${SHORTCUT_LABELS.length - 1}`);
 
   const TIMED_STATES = new Set(["running", "background", "waiting"]);
 
@@ -1102,7 +1129,8 @@ function activate(api) {
     return [...byState.failed, ...byState.waiting, ...byState.unread, ...byState.running, ...byState.background];
   }
 
-  function triageStep(direction = 1) {
+  function triageStep(direction = 1, triggeredLabel = SHORTCUT_LABEL) {
+    const activeKbd = triggeredLabel || SHORTCUT_LABEL;
     if (direction < 0 && triageHistory.length > 1) {
       triageHistory.pop();
       const prevKey = triageHistory[triageHistory.length - 1];
@@ -1114,7 +1142,7 @@ function activate(api) {
           color: colors[effState] || colors.unread,
           badge: "返回上一条",
           title: cleanRowTitle(prevRow),
-          hint: SHORTCUT_LABEL,
+          hint: activeKbd,
         });
         revealRow(prevRow, effState, true);
         return { jumped: true, key: prevKey, state: effState };
@@ -1153,7 +1181,7 @@ function activate(api) {
     }
 
     const meta = STATE_META[chosen.state] || { label: chosen.state, hint: "" };
-    const kbdHint = SHORTCUT_LABEL ? `${meta.hint} · ${SHORTCUT_LABEL}` : meta.hint;
+    const kbdHint = activeKbd ? `${meta.hint} · ${activeKbd}` : meta.hint;
     showToast({
       color: colors[chosen.state],
       badge: `${meta.label} · ${pickIdx + 1}/${queue.length}`,
@@ -1164,70 +1192,81 @@ function activate(api) {
     return { jumped: true, key: chosen.key, state: chosen.state, index: pickIdx + 1, total: queue.length };
   }
 
-  function matchComboShortcut(event) {
-    if (!PARSED_SHORTCUT || PARSED_SHORTCUT.kind !== "combo") return 0;
-    const s = PARSED_SHORTCUT;
-    if (event.metaKey !== s.meta || event.ctrlKey !== s.ctrl || event.altKey !== s.alt) return 0;
-    if (event.code === s.code && event.shiftKey === s.shift) return 1;
-    if (!s.shift && event.shiftKey && event.code === s.code) return -1;
+  function matchComboShortcut(event, spec) {
+    if (!spec || spec.kind !== "combo") return 0;
+    if (event.metaKey !== spec.meta || event.ctrlKey !== spec.ctrl || event.altKey !== spec.alt) return 0;
+    if (event.code === spec.code && event.shiftKey === spec.shift) return 1;
+    if (!spec.shift && event.shiftKey && event.code === spec.code) return -1;
     const pairs = { BracketRight: "BracketLeft", Period: "Comma", KeyJ: "KeyK", ArrowRight: "ArrowLeft", ArrowDown: "ArrowUp" };
-    if (event.shiftKey === s.shift && pairs[s.code] && event.code === pairs[s.code]) return -1;
+    if (event.shiftKey === spec.shift && pairs[spec.code] && event.code === pairs[spec.code]) return -1;
     return 0;
   }
 
-  // Solo / double-tap modifier state machine (ignores holds >= 280ms, combos and mouse drags)
+  // Solo / double-tap modifier state machine (supports multiple modifier bindings + combos at once;
+  // ignores holds >= 280ms, key combos and mouse drags)
   let modTap = null;
-  let lastModTapAt = 0;
+  const lastModTapByCode = new Map();
 
   function onPointerDown() {
     if (modTap) modTap.dirty = true;
   }
 
   function onKeyDown(event) {
-    if (PARSED_SHORTCUT && (PARSED_SHORTCUT.kind === "solo-mod" || PARSED_SHORTCUT.kind === "double-mod")) {
-      if (event.code === PARSED_SHORTCUT.code) {
+    if (!PARSED_SHORTCUTS.length) return;
+
+    if (SOLO_OR_DOUBLE_MODS.length) {
+      const matchedMod = SOLO_OR_DOUBLE_MODS.find((s) => s.code === event.code);
+      if (matchedMod) {
         if (event.repeat) {
           if (modTap) modTap.dirty = true;
           return;
         }
         const otherMods =
-          (event.metaKey && !PARSED_SHORTCUT.code.startsWith("Meta")) ||
-          (event.ctrlKey && !PARSED_SHORTCUT.code.startsWith("Control")) ||
-          (event.altKey && !PARSED_SHORTCUT.code.startsWith("Alt")) ||
-          (event.shiftKey && !PARSED_SHORTCUT.code.startsWith("Shift"));
+          (event.metaKey && !matchedMod.code.startsWith("Meta")) ||
+          (event.ctrlKey && !matchedMod.code.startsWith("Control")) ||
+          (event.altKey && !matchedMod.code.startsWith("Alt")) ||
+          (event.shiftKey && !matchedMod.code.startsWith("Shift"));
         modTap = { code: event.code, at: Date.now(), dirty: otherMods };
         return;
       }
       if (modTap) modTap.dirty = true;
-      return;
     }
 
-    if (event.repeat) return;
-    const dir = matchComboShortcut(event);
-    if (!dir) return;
-    if (event.isComposing && !event.altKey) return;
-    event.preventDefault();
-    event.stopPropagation();
-    triageStep(dir);
+    if (event.repeat || !COMBO_SHORTCUTS.length) return;
+    for (const spec of COMBO_SHORTCUTS) {
+      const dir = matchComboShortcut(event, spec);
+      if (!dir) continue;
+      if (event.isComposing && !event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      triageStep(dir, spec.label);
+      return;
+    }
   }
 
   function onKeyUp(event) {
-    if (!PARSED_SHORTCUT || !modTap) return;
+    if (!SOLO_OR_DOUBLE_MODS.length || !modTap) return;
     if (event.code !== modTap.code) return;
     const tap = modTap;
     modTap = null;
     const heldMs = Date.now() - tap.at;
     if (tap.dirty || heldMs > 280) return;
-    if (PARSED_SHORTCUT.kind === "solo-mod") {
-      triageStep(1);
-    } else if (PARSED_SHORTCUT.kind === "double-mod") {
+
+    const specs = SOLO_OR_DOUBLE_MODS.filter((s) => s.code === tap.code);
+    const dblSpec = specs.find((s) => s.kind === "double-mod");
+    if (dblSpec) {
       const now = Date.now();
-      if (now - lastModTapAt <= 340) {
-        lastModTapAt = 0;
-        triageStep(1);
-      } else {
-        lastModTapAt = now;
+      const prev = lastModTapByCode.get(tap.code) || 0;
+      if (now - prev <= 340) {
+        lastModTapByCode.delete(tap.code);
+        triageStep(1, dblSpec.label);
+        return;
       }
+      lastModTapByCode.set(tap.code, now);
+    }
+    const soloSpec = specs.find((s) => s.kind === "solo-mod");
+    if (soloSpec) {
+      triageStep(1, soloSpec.label);
     }
   }
 
@@ -1287,9 +1326,8 @@ function activate(api) {
       nextBtn.type = "button";
       nextBtn.setAttribute("data-ssg-next-btn", "");
       nextBtn.style.setProperty("--next-color", colors[topPriority]);
-      const kbd = SHORTCUT_LABEL;
-      nextBtn.title = `按优先级（报错→待输入→未读→运行中→后台）切到下一条${kbd ? ` (${kbd})` : ""}`;
-      nextBtn.textContent = kbd ? `⚡ 下一条 ${kbd}` : "⚡ 下一条";
+      nextBtn.title = `按优先级（报错→待输入→未读→运行中→后台）切到下一条${ALL_SHORTCUTS_LABEL ? ` (${ALL_SHORTCUTS_LABEL})` : ""}`;
+      nextBtn.textContent = NEXT_BTN_SHORTCUT_LABEL ? `⚡ 下一条 ${NEXT_BTN_SHORTCUT_LABEL}` : "⚡ 下一条";
       nextBtn.addEventListener("click", () => triageStep(1));
       summaryEl.appendChild(nextBtn);
     }
@@ -1365,6 +1403,7 @@ function activate(api) {
 
   // Diagnostic & verification helpers for DevTools Console / dev_loop.py
   window.__cdmTriageNext = () => triageStep(1);
+  window.__cdmShortcuts = () => PARSED_SHORTCUTS.map((s) => ({ kind: s.kind, code: s.code, label: s.label }));
   window.__cdmFocusCurrent = (state = "unread") => {
     const target = findReadingTarget(state);
     if (!target) return { ok: false, reason: "no-target" };
@@ -1422,6 +1461,7 @@ function activate(api) {
     cancelAnimationFrame(orbitFrame);
     delete window.__cdmStatusDebug;
     delete window.__cdmTriageNext;
+    delete window.__cdmShortcuts;
     delete window.__cdmFocusCurrent;
     summaryEl?.remove();
     summaryEl = null;

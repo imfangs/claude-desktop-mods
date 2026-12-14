@@ -39,7 +39,7 @@ Color-codes each individual session row in Claude's Code sidebar by live status 
 |---|---|---|
 | Running animation | `orbit` (流光环绕), `shimmer` (光带扫过), `pulse` (脉冲光晕), `breathe` (呼吸底色), `bar` (底部流光条), `sparks` (星火微粒), `none` | `orbit` |
 | Background command animation | `breathe` (柔和呼吸), `pulse` (缓慢脉冲), `bar` (底部细流光), `shimmer` (光带扫过), `orbit` (流光环绕), `none` | `breathe` |
-| Next inbox session shortcut | Custom combo, solo modifier tap, or double-tap modifier | ``⌥` `` |
+| Next inbox session shortcuts | Up to 3 simultaneous shortcuts (1 active by default; add up to 2 more). Supports combos, solo modifier tap, or double-tap modifier | ``⌥` `` |
 | Reading anchor when jumping | `latest-query` (最新提问，推荐) or `latest-reply` (最新回复/确认卡) | `latest-query` |
 | Row highlight style | `tint-bar`, `tint`, `bar`, `outline` | `tint-bar` |
 | Status color palette | `traffic`, `claude`, `neon`, `soft` | `traffic` |

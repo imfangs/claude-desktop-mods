@@ -55,6 +55,9 @@ def check_settings(settings):
         elif kind == "shortcut":
             if not isinstance(default, str):
                 problems.append(f"setting {key!r}: a shortcut's default must be a string (or empty for off)")
+            max_count = spec.get("maxCount")
+            if max_count is not None and (not isinstance(max_count, int) or not 1 <= max_count <= 5):
+                problems.append(f"setting {key!r}: maxCount must be an integer between 1 and 5")
         elif kind not in ("toggle", "choice", "number", "shortcut", "hidden"):
             problems.append(f"setting {key!r}: type is choice, toggle, number, shortcut or hidden")
     return problems

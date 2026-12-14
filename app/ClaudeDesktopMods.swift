@@ -285,6 +285,7 @@ struct SettingSpec: Identifiable {
     let options: [SettingOption]
     let defaultValue: Any?
     let range: ClosedRange<Int>
+    let maxCount: Int
     var id: String { key }
 
     init(_ json: [String: Any]) {
@@ -297,6 +298,7 @@ struct SettingSpec: Identifiable {
         }
         defaultValue = json["default"]
         range = (json["min"] as? Int ?? 0)...(json["max"] as? Int ?? 99)
+        maxCount = max(1, min(5, json["maxCount"] as? Int ?? 1))
     }
 }
 
@@ -978,6 +980,7 @@ final class Model: ObservableObject {
             text: b.textContent?.trim()
           })) : [];
           const focusTest = typeof window.__cdmFocusCurrent === 'function' ? window.__cdmFocusCurrent('unread') : null;
+          const shortcuts = typeof window.__cdmShortcuts === 'function' ? window.__cdmShortcuts() : null;
           const topicBoard = typeof window.__cdmTopicBoard?.state === 'function' ? window.__cdmTopicBoard.state() : null;
           const rows = typeof window.__cdmStatusDebug === 'function' ? window.__cdmStatusDebug() : [];
           const styledRows = [...document.querySelectorAll('[data-ssg-state]')].map(el => {
@@ -1025,6 +1028,7 @@ final class Model: ObservableObject {
             summaryHidden: summary ? summary.hidden : null,
             summaryParentClass: summary?.parentElement?.className?.slice?.(0, 80) || null,
             nextBtn,
+            shortcuts,
             focusTest,
             topicBoard,
             pills,
@@ -1810,23 +1814,28 @@ struct SettingRow: View {
                 .fixedSize()
             }
         case "shortcut":
-            row {
-                ShortcutRecorder(
-                    value: Binding(
-                        get: { model.value(mod, spec) as? String ?? (spec.defaultValue as? String ?? "") },
-                        set: { model.setValue(mod, spec, $0) }
-                    ),
-                    defaultValue: spec.defaultValue as? String ?? ""
-                )
+            let binding = Binding(
+                get: { model.value(mod, spec) as? String ?? (spec.defaultValue as? String ?? "") },
+                set: { model.setValue(mod, spec, $0) }
+            )
+            let defVal = spec.defaultValue as? String ?? ""
+            if spec.maxCount > 1 {
+                row(alignment: .top) {
+                    MultiShortcutRecorder(value: binding, defaultValue: defVal, maxCount: spec.maxCount)
+                }
+            } else {
+                row {
+                    ShortcutRecorder(value: binding, defaultValue: defVal)
+                }
             }
         default:
             EmptyView()
         }
     }
 
-    private func row<Control: View>(@ViewBuilder _ control: () -> Control) -> some View {
+    private func row<Control: View>(alignment: VerticalAlignment = .center, @ViewBuilder _ control: () -> Control) -> some View {
         ListRow {
-            HStack(spacing: 12) {
+            HStack(alignment: alignment, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(spec.label).font(.system(size: 13, weight: .medium))
                     Text(spec.detail).font(.system(size: 12)).foregroundStyle(Color.muted)
@@ -1896,7 +1905,26 @@ enum ShortcutCodec {
         return parts.joined(separator: "+")
     }
 
-    static func displayLabel(_ raw: String) -> String {
+    static func split(_ raw: String, maxCount: Int = 3) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        for part in raw.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) {
+            guard !part.isEmpty, part != "none" else { continue }
+            let norm = legacyMap[part] ?? part
+            if seen.insert(norm).inserted {
+                result.append(norm)
+                if result.count >= maxCount { break }
+            }
+        }
+        return result
+    }
+
+    static func join(_ items: [String], maxCount: Int = 3) -> String {
+        let cleaned = split(items.joined(separator: ","), maxCount: maxCount)
+        return cleaned.isEmpty ? "none" : cleaned.joined(separator: ",")
+    }
+
+    private static func singleDisplayLabel(_ raw: String) -> String {
         if raw.isEmpty || raw == "none" { return "" }
         if raw.hasPrefix("Solo:") {
             let code = String(raw.dropFirst(5))
@@ -1927,11 +1955,124 @@ enum ShortcutCodec {
         }
         return sym + key
     }
+
+    static func displayLabel(_ raw: String) -> String {
+        let items = split(raw, maxCount: 5)
+        if items.isEmpty { return "" }
+        return items.map(singleDisplayLabel).filter { !$0.isEmpty }.joined(separator: " / ")
+    }
+
+    static func compactDisplayLabel(_ raw: String) -> String {
+        let labels = split(raw, maxCount: 5).map(singleDisplayLabel).filter { !$0.isEmpty }
+        guard let first = labels.first else { return "" }
+        if labels.count == 1 { return first }
+        let joined = labels.joined(separator: " / ")
+        return joined.count <= 10 ? joined : "\(first) +\(labels.count - 1)"
+    }
+}
+
+struct MultiShortcutRecorder: View {
+    @Binding var value: String
+    let defaultValue: String
+    let maxCount: Int
+    @State private var addingSlot = false
+
+    private var slots: [String] { ShortcutCodec.split(value, maxCount: maxCount) }
+
+    var body: some View {
+        let current = slots
+        VStack(alignment: .trailing, spacing: 6) {
+            if current.isEmpty && !addingSlot {
+                ShortcutRecorder(value: $value, defaultValue: defaultValue)
+            } else {
+                ForEach(Array(current.enumerated()), id: \.offset) { idx, item in
+                    ShortcutRecorder(
+                        value: Binding(
+                            get: { item },
+                            set: { newVal in
+                                var next = slots
+                                guard idx < next.count else { return }
+                                if newVal.isEmpty || newVal == "none" {
+                                    next.remove(at: idx)
+                                } else {
+                                    next[idx] = newVal
+                                }
+                                value = ShortcutCodec.join(next, maxCount: maxCount)
+                            }
+                        ),
+                        defaultValue: idx == 0 && current.count == 1 ? defaultValue : "",
+                        onRemove: current.count > 1 ? {
+                            var next = slots
+                            if idx < next.count { next.remove(at: idx) }
+                            value = ShortcutCodec.join(next, maxCount: maxCount)
+                        } : nil
+                    )
+                }
+                if addingSlot && current.count < maxCount {
+                    ShortcutRecorder(
+                        value: Binding(
+                            get: { "" },
+                            set: { newVal in
+                                addingSlot = false
+                                if !newVal.isEmpty && newVal != "none" {
+                                    var next = slots
+                                    next.append(newVal)
+                                    value = ShortcutCodec.join(next, maxCount: maxCount)
+                                }
+                            }
+                        ),
+                        defaultValue: "",
+                        autoStart: true,
+                        onRemove: { addingSlot = false },
+                        onCancelEmpty: { addingSlot = false }
+                    )
+                }
+                HStack(spacing: 8) {
+                    if current.count > 1 && value != defaultValue && !defaultValue.isEmpty && !addingSlot {
+                        Button {
+                            value = defaultValue
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 10, weight: .medium))
+                                Text("恢复默认")
+                                    .font(.system(size: 11))
+                            }
+                            .foregroundStyle(Color.muted)
+                        }
+                        .buttonStyle(.plain)
+                        .help("恢复为单个默认快捷键 (\(ShortcutCodec.displayLabel(defaultValue)))")
+                    }
+                    if !addingSlot && current.count < maxCount {
+                        Button {
+                            addingSlot = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("添加快捷键 (\(current.count)/\(maxCount))")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(Color.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
+                        .help("再添加一个同时生效的快捷键（最多 \(maxCount) 个）")
+                    }
+                }
+            }
+        }
+    }
 }
 
 struct ShortcutRecorder: View {
     @Binding var value: String
     let defaultValue: String
+    var autoStart: Bool = false
+    var onRemove: (() -> Void)? = nil
+    var onCancelEmpty: (() -> Void)? = nil
     @State private var recording = false
     @State private var promptText = "Press shortcut…"
     @State private var monitor: Any?
@@ -1944,7 +2085,12 @@ struct ShortcutRecorder: View {
     var body: some View {
         HStack(spacing: 6) {
             Button {
-                recording ? stopRecording() : startRecording()
+                if recording {
+                    stopRecording()
+                    if label.isEmpty { onCancelEmpty?() }
+                } else {
+                    startRecording()
+                }
             } label: {
                 Text(recording ? promptText : (label.isEmpty ? "Off · 点击录制" : label))
                     .font(.system(size: 12, weight: .medium, design: recording ? .default : .monospaced))
@@ -1956,18 +2102,18 @@ struct ShortcutRecorder: View {
                     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(recording ? Color.accent : Color.outline, lineWidth: recording ? 1.4 : 1))
             }
             .buttonStyle(.plain)
-            .help("点击后按任意组合键，或轻点/双击单个修饰键（如左 ⌥）；按 Esc 取消")
+            .help("点击后按任意组合键，或轻点/双击单个修饰键（如左 ⌥ / 右 ⌘）；按 Esc 取消")
 
-            if !label.isEmpty && !recording {
+            if (!label.isEmpty || onRemove != nil) && !recording {
                 Button {
-                    value = "none"
+                    if let onRemove { onRemove() } else { value = "none" }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 13))
                         .foregroundStyle(Color.muted)
                 }
                 .buttonStyle(.plain)
-                .help("关闭快捷键")
+                .help(onRemove != nil ? "移除此快捷键" : "关闭快捷键")
             }
 
             if value != defaultValue && !defaultValue.isEmpty && !recording {
@@ -1981,6 +2127,9 @@ struct ShortcutRecorder: View {
                 .buttonStyle(.plain)
                 .help("恢复默认 (\(ShortcutCodec.displayLabel(defaultValue)))")
             }
+        }
+        .onAppear {
+            if autoStart && !recording { startRecording() }
         }
         .onDisappear { stopRecording() }
     }
@@ -1996,6 +2145,7 @@ struct ShortcutRecorder: View {
                 // Escape cancels recording without changing value
                 if event.keyCode == 53 {
                     stopRecording()
+                    if label.isEmpty { onCancelEmpty?() }
                     return nil
                 }
                 // Delete/Backspace clears the shortcut
@@ -2283,7 +2433,7 @@ private struct SessionStatusGlowPreview: View {
         let showElapsed = boolSetting("showElapsed", fallback: true)
         let focusHighlight = boolSetting("focusHighlight", fallback: true)
         let shortcutKey = setting("triageShortcut", fallback: "Alt+Backquote")
-        let shortcutLabel = ShortcutCodec.displayLabel(shortcutKey)
+        let shortcutLabel = ShortcutCodec.compactDisplayLabel(shortcutKey)
         let staleMinutes = Int(setting("staleMinutes", fallback: "15")) ?? 15
         let waitingPulse = boolSetting("waitingPulse", fallback: true)
         let tintTitle = boolSetting("tintTitle", fallback: true)
