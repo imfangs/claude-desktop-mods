@@ -1061,6 +1061,9 @@ function activate(api) {
   const jumpCursor = new Map();
   const triageHistory = [];
   let lastTriageKey = null;
+  let lastTriageAt = 0;
+  const triageCycleVisited = new Set();
+  const TRIAGE_CYCLE_WINDOW_MS = 6000;
   let summaryEl = null;
 
   function cleanRowTitle(row) {
@@ -1129,6 +1132,55 @@ function activate(api) {
     return [...byState.failed, ...byState.waiting, ...byState.unread, ...byState.running, ...byState.background];
   }
 
+  function pickNextTriageItem(queue, currentSelectedKey, now) {
+    if (!queue.length) return -1;
+    if (queue.length === 1) return 0;
+
+    // Reset skip-visited memory when starting a fresh triage pass (>6s since last press)
+    if (now - lastTriageAt > TRIAGE_CYCLE_WINDOW_MS) {
+      triageCycleVisited.clear();
+    }
+    if (currentSelectedKey) {
+      triageCycleVisited.add(currentSelectedKey);
+    }
+
+    const currentItem = currentSelectedKey ? queue.find((it) => it.key === currentSelectedKey) : null;
+    const currentRank = currentItem ? TRIAGE_ORDER.indexOf(currentItem.state) : 99;
+
+    // 1. Strict priority first: if any unvisited session has a HIGHER priority than the currently
+    //    selected session (e.g. you're on a `running` or `idle` session while `failed`/`waiting`/`unread` exist),
+    //    always jump directly to the highest-priority unvisited session!
+    const higherUnvisitedIdx = queue.findIndex((it) =>
+      it.key !== currentSelectedKey
+      && !triageCycleVisited.has(it.key)
+      && TRIAGE_ORDER.indexOf(it.state) < currentRank
+    );
+    if (higherUnvisitedIdx >= 0) return higherUnvisitedIdx;
+
+    // 2. Otherwise, pick the highest-priority group that still has an unvisited item other than current.
+    const bestUnvisited = queue.find((it) => it.key !== currentSelectedKey && !triageCycleVisited.has(it.key));
+    if (bestUnvisited) {
+      const targetState = bestUnvisited.state;
+      // If we're already sitting inside this same priority group, continue smoothly after current row.
+      if (currentItem && currentItem.state === targetState) {
+        const curIdx = queue.findIndex((it) => it.key === currentSelectedKey);
+        for (let offset = 1; offset < queue.length; offset++) {
+          const idx = (curIdx + offset) % queue.length;
+          if (queue[idx].state === targetState && !triageCycleVisited.has(queue[idx].key)) {
+            return idx;
+          }
+        }
+      }
+      return queue.indexOf(bestUnvisited);
+    }
+
+    // 3. All items have been visited in this rapid cycle: start a fresh cycle from the top priority,
+    //    avoiding staying on the exact same row if another row exists.
+    triageCycleVisited.clear();
+    const freshIdx = queue.findIndex((it) => it.key !== currentSelectedKey);
+    return freshIdx >= 0 ? freshIdx : 0;
+  }
+
   function triageStep(direction = 1, triggeredLabel = SHORTCUT_LABEL) {
     const activeKbd = triggeredLabel || SHORTCUT_LABEL;
     if (direction < 0 && triageHistory.length > 1) {
@@ -1160,36 +1212,43 @@ function activate(api) {
       return { jumped: false, queueLength: 0 };
     }
 
-    // Pick next item: advance past lastTriageKey or currently selected row when multiple items exist
-    let pickIdx = 0;
-    const currentSelectedIdx = queue.findIndex(({ row }) => {
+    const now = Date.now();
+    const currentSelectedItem = queue.find(({ row }) => {
       const t = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
       return t.hasAttribute("data-selected");
     });
-    const lastIdx = lastTriageKey ? queue.findIndex((it) => it.key === lastTriageKey) : -1;
+    const currentSelectedKey = currentSelectedItem?.key || null;
 
-    if (queue.length > 1) {
-      const anchor = currentSelectedIdx >= 0 ? currentSelectedIdx : lastIdx;
-      if (anchor >= 0) pickIdx = (anchor + 1) % queue.length;
-    }
-
+    const pickIdx = pickNextTriageItem(queue, currentSelectedKey, now);
     const chosen = queue[pickIdx];
     lastTriageKey = chosen.key;
+    lastTriageAt = now;
+    triageCycleVisited.add(chosen.key);
     if (triageHistory[triageHistory.length - 1] !== chosen.key) {
       triageHistory.push(chosen.key);
       if (triageHistory.length > 20) triageHistory.shift();
     }
 
+    const sameStateItems = queue.filter((it) => it.state === chosen.state);
+    const groupPos = sameStateItems.findIndex((it) => it.key === chosen.key) + 1;
     const meta = STATE_META[chosen.state] || { label: chosen.state, hint: "" };
     const kbdHint = activeKbd ? `${meta.hint} · ${activeKbd}` : meta.hint;
     showToast({
       color: colors[chosen.state],
-      badge: `${meta.label} · ${pickIdx + 1}/${queue.length}`,
+      badge: `${meta.label} · ${groupPos}/${sameStateItems.length}`,
       title: cleanRowTitle(chosen.row),
       hint: kbdHint,
     });
     revealRow(chosen.row, chosen.state, true);
-    return { jumped: true, key: chosen.key, state: chosen.state, index: pickIdx + 1, total: queue.length };
+    return {
+      jumped: true,
+      key: chosen.key,
+      state: chosen.state,
+      groupIndex: groupPos,
+      groupTotal: sameStateItems.length,
+      index: pickIdx + 1,
+      total: queue.length,
+    };
   }
 
   function matchComboShortcut(event, spec) {
