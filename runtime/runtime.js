@@ -182,8 +182,20 @@ function claudeDesktopMods(mods, builtAt) {
       if (row.querySelector('.df-tab-dot-running, [data-attention="working"], [data-attention="running"]')) return "running";
       if (row.querySelector('[data-attention="unread"], .df-tab-dot-unread')) return "unread";
 
-      // 2. Accessible status labels on dots/indicators (English & Chinese)
-      const indicators = row.querySelectorAll('[role="status"][aria-label], [role="img"][aria-label], .status-dot, [data-cds="Pulse"], [data-row-decoration] [aria-label], [class*="df-tab-dot"], [style*="cds-fill-"], .text-warning, .text-git-removed');
+      // 2. Accessible status labels on dots/indicators (English & Chinese).
+      //    Skip bare child-rollup dots inside [data-row-decoration] (no [data-attention] and not inside
+      //    [data-row-main-button]): Claude renders those on an idle collapsed parent row when one of its
+      //    nested child sessions has an unread/active status, so they do not represent the parent's own state.
+      const isChildRollupDot = (el) => {
+        const dec = el.closest?.("[data-row-decoration]");
+        if (!dec) return false;
+        if (el.closest?.("[data-attention]")) return false;
+        if (el.matches?.('[class*="df-tab-dot"]') || el.querySelector?.('[class*="df-tab-dot"]')) return false;
+        const mainBtn = row.querySelector("[data-row-main-button]");
+        return Boolean(mainBtn && !mainBtn.contains(el));
+      };
+      const indicators = [...row.querySelectorAll('[role="status"][aria-label], [role="img"][aria-label], .status-dot, [data-cds="Pulse"], [data-row-decoration] [aria-label], [class*="df-tab-dot"], [style*="cds-fill-"], .text-warning, .text-git-removed')]
+        .filter((el) => !isChildRollupDot(el));
       for (const el of indicators) {
         const label = el.getAttribute("aria-label") || el.getAttribute("title") || "";
         if (label) {

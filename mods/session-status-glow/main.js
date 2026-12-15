@@ -1438,9 +1438,11 @@ function activate(api) {
   const jumpCursor = new Map();
   const triageHistory = [];
   let lastTriageKey = null;
-  let lastTriageAt = 0;
-  const triageCycleVisited = new Set();
-  const TRIAGE_CYCLE_WINDOW_MS = 6000;
+  // Tracks sessions already visited in the current round: key -> { state, at }.
+  // Entries stay visited across normal reading/dictation pauses (up to 5 min) so pausing >6s
+  // never snaps you back to a skipped session; any state change immediately marks it fresh again.
+  const triageVisited = new Map();
+  const TRIAGE_VISIT_TTL_MS = 5 * 60_000;
   let summaryEl = null;
 
   const PROJECT_FALLBACK_PALETTE = [
@@ -1725,29 +1727,40 @@ function activate(api) {
     return [...byState.failed, ...byState.waiting, ...byState.unread, ...byState.running, ...byState.background];
   }
 
+  function isVisitedInRound(item, now, mutate = false) {
+    const rec = triageVisited.get(item.key);
+    if (!rec) return false;
+    // If the session transitioned to a new state (e.g. running -> unread/waiting/failed), treat it as fresh!
+    if (rec.state !== item.state || now - rec.at > TRIAGE_VISIT_TTL_MS) {
+      if (mutate) triageVisited.delete(item.key);
+      return false;
+    }
+    return true;
+  }
+
   function previewNextTriageKey(queue, currentSelectedKey, now) {
     if (!queue.length) return null;
     if (queue.length === 1) return queue[0].key;
-    const visited = now - lastTriageAt > TRIAGE_CYCLE_WINDOW_MS ? new Set() : new Set(triageCycleVisited);
-    if (currentSelectedKey) visited.add(currentSelectedKey);
+    const isVis = (it) => it.key === currentSelectedKey || isVisitedInRound(it, now, false);
     const currentItem = currentSelectedKey ? queue.find((it) => it.key === currentSelectedKey) : null;
     const currentRank = currentItem ? TRIAGE_ORDER.indexOf(currentItem.state) : 99;
     const higher = queue.find((it) =>
-      it.key !== currentSelectedKey && !visited.has(it.key) && TRIAGE_ORDER.indexOf(it.state) < currentRank
+      it.key !== currentSelectedKey && !isVis(it) && TRIAGE_ORDER.indexOf(it.state) < currentRank
     );
     if (higher) return higher.key;
-    const best = queue.find((it) => it.key !== currentSelectedKey && !visited.has(it.key));
+    const best = queue.find((it) => it.key !== currentSelectedKey && !isVis(it));
     if (best) {
       if (currentItem && currentItem.state === best.state) {
         const curIdx = queue.findIndex((it) => it.key === currentSelectedKey);
         for (let offset = 1; offset < queue.length; offset++) {
           const idx = (curIdx + offset) % queue.length;
-          if (queue[idx].state === best.state && !visited.has(queue[idx].key)) return queue[idx].key;
+          if (queue[idx].state === best.state && !isVis(queue[idx])) return queue[idx].key;
         }
       }
       return best.key;
     }
-    const fresh = queue.find((it) => it.key !== currentSelectedKey);
+    const fresh = queue.find((it) => it.key !== currentSelectedKey && it.key !== lastTriageKey)
+      || queue.find((it) => it.key !== currentSelectedKey);
     return (fresh || queue[0]).key;
   }
 
@@ -1755,37 +1768,38 @@ function activate(api) {
     if (!queue.length) return -1;
     if (queue.length === 1) return 0;
 
-    // Reset skip-visited memory when starting a fresh triage pass (>6s since last press)
-    if (now - lastTriageAt > TRIAGE_CYCLE_WINDOW_MS) {
-      triageCycleVisited.clear();
-    }
-    if (currentSelectedKey) {
-      triageCycleVisited.add(currentSelectedKey);
+    // Prune keys no longer in the active queue (e.g. unread rows that became idle)
+    const activeKeys = new Set(queue.map((it) => it.key));
+    for (const k of [...triageVisited.keys()]) {
+      if (!activeKeys.has(k)) triageVisited.delete(k);
     }
 
     const currentItem = currentSelectedKey ? queue.find((it) => it.key === currentSelectedKey) : null;
+    if (currentItem) {
+      triageVisited.set(currentItem.key, { state: currentItem.state, at: now });
+    }
     const currentRank = currentItem ? TRIAGE_ORDER.indexOf(currentItem.state) : 99;
 
     // 1. Strict priority first: if any unvisited session has a HIGHER priority than the currently
-    //    selected session (e.g. you're on a `running` or `idle` session while `failed`/`waiting`/`unread` exist),
-    //    always jump directly to the highest-priority unvisited session!
+    //    selected session (e.g. you're on `running` or `idle` while `failed`/`waiting`/`unread` exist),
+    //    jump directly to the highest-priority unvisited session.
     const higherUnvisitedIdx = queue.findIndex((it) =>
       it.key !== currentSelectedKey
-      && !triageCycleVisited.has(it.key)
+      && !isVisitedInRound(it, now, true)
       && TRIAGE_ORDER.indexOf(it.state) < currentRank
     );
     if (higherUnvisitedIdx >= 0) return higherUnvisitedIdx;
 
     // 2. Otherwise, pick the highest-priority group that still has an unvisited item other than current.
-    const bestUnvisited = queue.find((it) => it.key !== currentSelectedKey && !triageCycleVisited.has(it.key));
+    const bestUnvisited = queue.find((it) => it.key !== currentSelectedKey && !isVisitedInRound(it, now, true));
     if (bestUnvisited) {
       const targetState = bestUnvisited.state;
-      // If we're already sitting inside this same priority group, continue smoothly after current row.
+      // If already sitting inside this same priority group, continue smoothly after current row.
       if (currentItem && currentItem.state === targetState) {
         const curIdx = queue.findIndex((it) => it.key === currentSelectedKey);
         for (let offset = 1; offset < queue.length; offset++) {
           const idx = (curIdx + offset) % queue.length;
-          if (queue[idx].state === targetState && !triageCycleVisited.has(queue[idx].key)) {
+          if (queue[idx].state === targetState && !isVisitedInRound(queue[idx], now, true)) {
             return idx;
           }
         }
@@ -1793,11 +1807,13 @@ function activate(api) {
       return queue.indexOf(bestUnvisited);
     }
 
-    // 3. All items have been visited in this rapid cycle: start a fresh cycle from the top priority,
-    //    avoiding staying on the exact same row if another row exists.
-    triageCycleVisited.clear();
-    const freshIdx = queue.findIndex((it) => it.key !== currentSelectedKey);
-    return freshIdx >= 0 ? freshIdx : 0;
+    // 3. Full round completed: reset visited memory and start a new pass from top priority,
+    //    avoiding bouncing onto the exact row we are already on (or literally just came from).
+    triageVisited.clear();
+    const freshIdx = queue.findIndex((it) => it.key !== currentSelectedKey && it.key !== lastTriageKey);
+    if (freshIdx >= 0) return freshIdx;
+    const altIdx = queue.findIndex((it) => it.key !== currentSelectedKey);
+    return altIdx >= 0 ? altIdx : 0;
   }
 
   function triageStep(direction = 1, triggeredLabel = SHORTCUT_LABEL) {
@@ -1838,8 +1854,7 @@ function activate(api) {
     const pickIdx = pickNextTriageItem(queue, currentSelectedKey, now);
     const chosen = queue[pickIdx];
     lastTriageKey = chosen.key;
-    lastTriageAt = now;
-    triageCycleVisited.add(chosen.key);
+    triageVisited.set(chosen.key, { state: chosen.state, at: now });
     if (triageHistory[triageHistory.length - 1] !== chosen.key) {
       triageHistory.push(chosen.key);
       if (triageHistory.length > 20) triageHistory.shift();
