@@ -627,29 +627,14 @@ function activate(api) {
 
     /* Right-side compact meta container (current-viewing badge + elapsed timer + background breathing dot). */
     [data-ssg-meta] {
-      position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+      position: absolute; right: var(--ssg-meta-right, 10px); top: 50%; transform: translateY(-50%);
       display: inline-flex; align-items: center; gap: 4px;
       pointer-events: none; z-index: 3;
       transition: opacity 140ms ease;
     }
-    /* When the row has Claude's native right-side status dot ([data-row-decoration]), sit cleanly to its left. */
-    [data-ssg-state="running"] > [data-ssg-meta],
-    [data-ssg-state="waiting"] > [data-ssg-meta],
-    [data-ssg-has-meta="1"]:has([data-row-decoration]) > [data-ssg-meta] {
-      right: 30px;
-    }
     /* Reserve room on the main title button so long titles ellipsize cleanly before badges/timers. */
     [data-ssg-has-meta="1"] [data-row-main-button] {
-      padding-right: 52px !important;
-    }
-    [data-ssg-has-meta="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
-      padding-right: 72px !important;
-    }
-    [data-ssg-has-meta="1"][data-ssg-has-cur="1"][data-ssg-state] [data-row-main-button] {
-      padding-right: 84px !important;
-    }
-    [data-ssg-has-meta="1"][data-ssg-has-cur="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
-      padding-right: 106px !important;
+      padding-right: var(--ssg-title-pad-right, 52px) !important;
     }
     /* Hide meta on row hover / menu open (not on clicking the row itself) so native controls stay unobstructed. */
     [data-ssg-has-meta="1"]:hover > [data-ssg-meta],
@@ -1061,6 +1046,41 @@ function activate(api) {
     return rem > 0 ? `${hr}h${rem}m` : `${hr}h`;
   }
 
+  function computeMetaRightOffset(row, state) {
+    const container = row.closest("[data-row-key]") || row;
+    const rowRect = row.getBoundingClientRect();
+    if (rowRect.width <= 0) return (state === "running" || state === "waiting") ? 30 : 10;
+
+    // Inspect any visible native trailing elements (status dots, child-session count pills like "8",
+    // PR badges, .df-tail-mark, visible [data-row-controls] items) on the right side of the row.
+    const mainBtn = container.querySelector("[data-row-main-button]");
+    const candidates = container.querySelectorAll(
+      '[data-row-decoration], .df-tail-mark, [data-pr-glyph], [data-row-controls] > *, [aria-expanded], button, a, [role="button"]'
+    );
+    let minLeft = Infinity;
+    const rightHalfThreshold = rowRect.left + rowRect.width * 0.55;
+    for (const el of candidates) {
+      if (el === row || el === mainBtn || mainBtn?.contains(el)) continue;
+      if (el.closest("[data-ssg-meta], [data-ssg-orbit], [data-ssg-sparks]")) continue;
+      if (el.hasAttribute("data-row-decoration") && el.childElementCount === 0 && !el.textContent.trim()) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.08) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 3 || r.height < 3) continue;
+      if (r.left < rightHalfThreshold || r.left >= rowRect.right) continue;
+      // Ignore full-row wrappers; only count compact trailing badges/controls (< 45% row width)
+      if (r.width > rowRect.width * 0.45) continue;
+      if (r.left < minLeft) minLeft = r.left;
+    }
+
+    let rightPx = (state === "running" || state === "waiting") ? 30 : 10;
+    if (Number.isFinite(minLeft)) {
+      const occupied = Math.ceil(rowRect.right - minLeft);
+      rightPx = Math.max(rightPx, occupied + 6);
+    }
+    return Math.min(rightPx, Math.max(30, Math.round(rowRect.width * 0.48)));
+  }
+
   function updateMeta(row, state, rowKey, now, isFocused) {
     const wantDot = state === "background";
     const wantCur = Boolean(isFocused);
@@ -1083,6 +1103,8 @@ function activate(api) {
       meta?.remove();
       row.removeAttribute("data-ssg-has-meta");
       row.removeAttribute("data-ssg-has-cur");
+      row.style.removeProperty("--ssg-meta-right");
+      row.style.removeProperty("--ssg-title-pad-right");
       return;
     }
     row.setAttribute("data-ssg-has-meta", "1");
@@ -1128,6 +1150,16 @@ function activate(api) {
       if (timer.getAttribute("data-ssg-stale") !== staleVal) timer.setAttribute("data-ssg-stale", staleVal);
     } else if (timer) {
       timer.remove();
+    }
+
+    // Freeze offset while hovered (hover reveals transient `...` buttons and fades meta out anyway)
+    const container = row.closest("[data-row-key]") || row;
+    if (!container.matches(":hover")) {
+      const rightPx = computeMetaRightOffset(row, state);
+      const metaW = Math.ceil(meta.getBoundingClientRect().width)
+        || ((wantCur ? 32 : 0) + (wantDot ? 10 : 0) + (timerText ? 34 : 0));
+      row.style.setProperty("--ssg-meta-right", `${rightPx}px`);
+      row.style.setProperty("--ssg-title-pad-right", `${rightPx + metaW + 10}px`);
     }
   }
 
@@ -2491,6 +2523,8 @@ function activate(api) {
         stale.removeAttribute("data-ssg-state");
         stale.removeAttribute("data-ssg-has-meta");
         stale.removeAttribute("data-ssg-has-cur");
+        stale.style.removeProperty("--ssg-meta-right");
+        stale.style.removeProperty("--ssg-title-pad-right");
         stale.querySelector(":scope > [data-ssg-orbit]")?.remove();
         stale.querySelector(":scope > [data-ssg-sparks]")?.remove();
         stale.querySelector(":scope > [data-ssg-meta]")?.remove();
@@ -2603,7 +2637,11 @@ function activate(api) {
     toastEl = null;
     document.querySelectorAll("[data-ssg-summary], [data-ssg-popover], [data-ssg-toast], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
-    document.querySelectorAll("[data-ssg-has-meta]").forEach((el) => el.removeAttribute("data-ssg-has-meta"));
+    document.querySelectorAll("[data-ssg-has-meta]").forEach((el) => {
+      el.removeAttribute("data-ssg-has-meta");
+      el.style.removeProperty("--ssg-meta-right");
+      el.style.removeProperty("--ssg-title-pad-right");
+    });
     document.querySelectorAll("[data-ssg-has-cur]").forEach((el) => el.removeAttribute("data-ssg-has-cur"));
     document.querySelectorAll("[data-ssg-flash]").forEach((el) => el.removeAttribute("data-ssg-flash"));
     document.querySelectorAll("[data-ssg-focus-block]").forEach((el) => {
