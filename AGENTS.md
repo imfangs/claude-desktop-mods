@@ -1,31 +1,44 @@
-# Claude Desktop Mods (Personal Fork)
+# Claude Desktop Mods
 
-基于 [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods) 的个人 Fork（`origin` 指向 `imfangs/claude-desktop-mods`，`upstream` 指向原作者）。
+基于 [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods) 持续演进的个人协作仓库（`origin` → `imfangs/claude-desktop-mods`，协作者 fork `hangvlog` → `hangvlog/claude-desktop-mods`，`upstream` → `thomasdqr/claude-desktop-mods`）。
 
-## 目标与改造点
+## 架构与核心能力
 
-- 保留上游 `color-tabs`（项目分组彩色块）与 macOS 菜单栏自动重注入机制。
-- 适配 custom-3p 构建的 Claude Desktop（`install.py` + `app/ClaudeDesktopMods.swift`）：自动检测 `Claude-3p` 与 `Claude` 中最近活跃的 profile 目录与 `main.log`，同时匹配 `app://localhost` 与 `https://claude.ai` 页面。
-- 菜单栏应用 `1.5.0` 支持 **CSP 安全的免重启热重载（Hot Reload）+ 真机 DOM 回读闭环 + Live preview 实时预览卡片**：
-  - `install.py` 新增 `--hot-bundle`（拆出 `dist/cdm-assets.json` 与仅 ~68 KB 的 `dist/cdm-hot.js`）、`--bundle-only`（大资产折行）与 `--write-only`（静默落盘不拉起 Claude）。
-  - `ClaudeDesktopMods.app` 新增 `hotReloadMods()`：首次热重载通过锁步 `copy()` 回执 + `clear()` + `JSON.parse` 将大资产写入 `window.__cdmAssets`（零 `eval`、100% 不触碰页面 `unsafe-eval` CSP），随后把 ~68 KB 的 `cdm-hot.js` 直接在 DevTools Console 顶层粘贴执行并用 `copy()` 确认 `window.__cdm.mods`；二次起直接走 `fast` 模式仅 1 次粘贴。全程严格 `CFEqual(focused, devTools)` 锁窗口防漏字、完整备份/还原剪贴板，并在 Claude 自然退出时静默持久化进 `Preferences`。
-  - 新增 `dev_loop.py`（`reload` / `verify` / `all`）通过 macOS `DistributedNotificationCenter` 驱动常驻菜单栏应用完成全自动「免重启热重载 + 真机 DOM/Fiber 状态 JSON 回读验证」闭环。
-  - `ModPreviewCard` 在 `Session Status Glow` 设置页同屏预览顶部状态胶囊条、6 种状态行（运行中 / 后台命令 / 等你 / 未读 / 出错 / 空闲）、轻量耗时标尺与超时提醒及全部动效、配色与深/浅底切换；在 `Color Tabs` 设置页预览项目块全部运行动效。
-- 扩展 `runtime/runtime.js`：缓存 mod 静态资产至 `window.__cdmAssets` 支持瘦身热重载；增加 `sidebar.rows()`、`sidebar.rowBackground(row)` 与 `sidebar.rowState(row)`。
-- 新增 `mods/session-status-glow/`（`1.2.0`）：按单条会话状态（`running` / `background` / `waiting` / `unread` / `failed`）着行级色，为运行中与后台命令提供独立动效，内置**侧边栏顶部吸顶状态胶囊汇总条 + 一键循环跳转**及**轻量耗时标尺 + 超时提醒**（持久化起始时间、hover 自动隐藏不遮挡行按钮）；提供 DevTools 排查入口 `window.__cdmStatusDebug()`。
+- **宿主与运行时（`runtime/runtime.js` Runtime v3 + `app/ClaudeDesktopMods.swift` `1.6.15`）**：
+  - 自动适配标准 `Claude`（`https://claude.ai`）与 custom-3p `Claude-3p`（`app://localhost`）配置与日志目录。
+  - **CSP 安全免重启热重载 + 单 Mod 增量热重载**：大静态资产经 `copy()` 回执 + `JSON.parse` 预热缓存至 `window.__cdmAssets`（零 `eval`），日常改动支持全量 `fast` 或单 Mod `incremental` 注入，全程校验 `CFEqual(focusedWindow, devTools)` 防漏字并无痕备份/还原剪贴板，Claude 退出时静默落盘 `Preferences`。
+  - **Runtime v3 性能与稳定度**：帧级缓存 `sidebar.rows()` / `rowState()`，过滤折叠父会话右侧子会话未读汇总点（`isChildRollupDot`），提供每 Mod 的 CPU/DOM/CSS/LocalStorage/Heap 遥测与错误熔断。
+  - **内置原生 Live Preview 与多键录制器**：支持在设置页 60fps 实时预览状态动效，原生 `MultiShortcutRecorder` 支持任意组合键、左/右单按修饰键及双击修饰键。
 
-- 新增 `mods/topic-board/`（`1.0.0`）：在 Claude Desktop 左侧边栏顶部提供独立 **`Topics`** 入口（默认快捷键 `⌥T`），点击在主区展开 Bubble 风格整页 Topic 关注工作面板——上半区支持手写 Squarified Treemap（Bubble 方形面积铺满）与规整网格切换、9 种 Bubble 性质色、手动新建/编辑/调权重/删除 Topic 与实时活跃状态汇总；下半区展示所有未归类会话（搜索 + 仅活跃筛选），支持完整双向拖拽（拖入 Topic、跨 Topic 互拖、拖出回下方池）与点击快分；支持自动 / 纸上花园 / 静夜三种外观。
+## 内置 Mods 一览（8 个）
+
+| Mod | 版本 | 作者 | 默认快捷键 | 作用 |
+| --- | --- | --- | --- | --- |
+| [`session-status-glow`](mods/session-status-glow) | `1.4.2` | `imfangs` | ``⌥` ``（最多 3 键并发） | 6 状态行着色（含后台命令）、严格优先级轮询队列 + 最新提问阅读锚点 + 浮动高亮、吸顶汇总条与悬停弹窗、动态零重叠 `在看`/耗时/活跃时间标、单层聚焦边框 |
+| [`smart-search`](mods/smart-search) | `1.2.4` | `hangvlog` | `⌘K` / `⌥K`、`⌥H` | 真后端时间窗增强搜索（1d/2d/3d/7d/30d/All）、仅用户消息模式、定时任务检索、跨会话消息历史时间线、点击高亮直达 |
+| [`recent-sessions`](mods/recent-sessions) | `1.3.2` | `hangvlog` | `⌥R` | Codex 风格扁平「最近对话」视图，按真实 Fiber 活跃时间戳分组（今天/近3天/近7天/全部），带彩色项目标签与快速定位 |
+| [`session-project-tag`](mods/session-project-tag) | `1.1.0` | `hangvlog` | — | 对话顶栏标题前挂彩色项目标签，支持一键定位回侧边栏行并慢闪 2 秒 |
+| [`user-message-minimap`](mods/user-message-minimap) | `1.1.0` | `hangvlog` | `⌥M` | 对话边缘「我的消息」刻线缩略图与提纲抽屉，支持左右拖拽吸附、悬停预览、视口同步与琥珀/靛蓝配色 |
+| [`topic-board`](mods/topic-board) | `1.0.2` | `imfangs` | `⌥T` | Bubble 风格整页 Topic 关注工作面板（Squarified Treemap / 网格、双向拖拽、9 种自然色、点其他会话自动切走） |
+| [`color-tabs`](mods/color-tabs) | `1.6.1` | `thomasdqr` / `hangvlog` | — | Arc 风格项目彩色分组块、2,000+ Lucide 图标、柔绿 Recents 区块、工作区配色与状态同步标记 |
+| [`tab-zh-cn`](mods/tab-zh-cn) | `1.0.0` | `hangvlog` | — | Tab 与侧边栏界面安全汉化（仅原地改叶节点文本，严格排除对话正文、代码、终端与项目名） |
 
 ## 常用命令
 
-- 校验所有 Mod 与 bundle 语法：`python3 check_mods.py`
-- 端到端免重启热重载 + 真机 DOM 回读验证：`python3 dev_loop.py all`（或单独 `reload` / `verify`）
-- 重新编译菜单栏应用：`python3 app/build.py`（输出 `~/Applications/Claude Desktop Mods.app`，内含当前仓库路径 `CDMRepo`）
-- 手动打包并写入 Claude DevTools snippet（需先退出 Claude Desktop）：`python3 install.py`
+- 校验所有 Mod、默认快捷键冲突与 bundle 语法：`python3 check_mods.py`
+- 免重启热重载（全量或单 Mod 增量）：`python3 dev_loop.py reload [mod-id]`
+- 真机 DOM / React 状态回读验证：`python3 dev_loop.py verify`（或 `python3 dev_loop.py all [mod-id]`）
+- 查看宿主机 RSS 与 Runtime v3 单 Mod CPU/DOM/内存遥测：`python3 dev_loop.py stats`
+- 重新编译菜单栏应用：`python3 app/build.py`（输出 `~/Applications/Claude Desktop Mods.app`，写入当前 `CDMRepo`）
+- 手动打包并写入 DevTools snippet（需先退出 Claude）：`python3 install.py`
 
-## 当前状态（2026-12-14）
+## 协作与隐私边界
 
-- 已完成并全自动真机闭环验证：`Claude Desktop Mods 1.6.5` + `session-status-glow@1.3.5` + `topic-board@1.0.1`：
-  - **优先级收件箱多快捷键清队列（`1.3.5`）**：默认 1 个主快捷键生效（``⌥` ``），通过原生 `MultiShortcutRecorder` 最多可同时配置 **3 个快捷键**（点 `+ 添加快捷键` 额外增加最多 2 个，组合键 / 左或右单按修饰键 / 双击修饰键可任意混搭同时生效）；按 **`failed → waiting → unread → running → background`** 顺序切换活跃会话；
-  - **阅读定位锚点升级（`1.3.4`）**：新增 `readingAnchor` 设置（默认 `latest-query`，可选 `latest-reply`）；切入 `waiting` / `unread`（及同屏内 `failed`）会话时，默认将**最新一条用户提问（`UserMessage`）**精准顶在视口上方（`block: "start"` + `28px` 顶部留白）并施加 **2.6s 柔和上浮 + 底色呼吸 + 扫光**，一眼唤回上下文并直接顺着读 AI 回复；内置切会话 DOM 变更检测与用户可随时打断的防滚底复校（`+320ms` / `+720ms`），避免被 Claude 自身的自动滚底拉回最底部；
-  - 实时预览卡、计时芯片零重叠与无隐私 README 展示图/GIF 均已完成真机核验。
+- 本地私有配置（`settings.json`、`config.json`）与个人 Topic 数据（仅存浏览器 `localStorage`）严禁提交到公开仓库；公开文档与截图不出现个人会话名或内部业务词。
+- 与协作者同步：`git fetch hangvlog` 查看新提交，合入时保留本仓在 `runtime.js`、`session-status-glow`、`topic-board` 上的回归修复并跑通 `check_mods.py` + `dev_loop.py verify`。
+
+## 当前状态（2026-12-16）
+
+- 已完成全量合入 `hangvlog/main` 与本仓全部回归修复并推送至 `origin/main`：
+  - App `1.6.15` + Runtime v3 + 全部 8 个 Mod 真机运行验证通过（`dev_loop.py verify` `ok: True`）；
+  - `dev_loop.py stats` 实测 8 个 Mod 同时开启合计 Watch 耗时 `2.34 ms/s`，`ClaudeDesktopMods` 宿主空闲 CPU `0.0%`，零默认快捷键冲突，零错误熔断。

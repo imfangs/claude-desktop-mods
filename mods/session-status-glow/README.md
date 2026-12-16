@@ -20,16 +20,16 @@ Color-codes each individual session row in Claude's Code sidebar by live status 
   - **Failed / Error** — red highlight
   - **Idle** — untouched
 - **Priority inbox triage shortcut + reading-anchor float highlight**
-  - Press ``⌥` `` (forward) / ``⌥⇧` `` (back) — or configure `⌥Tab`, `⌥]`, `⌘⇧J` — or click `⚡ 下一条` in the sticky summary bar, to cycle through active sessions in **`Failed → Waiting → Unread → Running → Background`** order.
+  - Press ``⌥` `` (forward) / ``⌥⇧` `` (back) — or bind up to **3 simultaneous shortcuts** in the Mac app (combos, solo left/right modifier taps, or double-tap modifiers) — or click `⚡ 下一条` in the sticky summary bar, to cycle through active sessions strictly in **`Failed → Waiting → Unread → Running → Background`** order with 5-minute round-robin memory and instant state-change preemption.
   - Automatically locates where to start reading: by default (`latest-query`), jumps straight to your **latest user query** at the top of the viewport for `waiting` and `unread` sessions (and for `failed` when the error sits on the same screen) so you immediately recall the context and read straight down into Claude's reply without scrolling back up; can be switched to `latest-reply` in settings. Also re-settles against Claude's post-switch auto-scroll-to-bottom unless you manually scroll.
   - Gently lifts the target block (`translateY(-5px)`) with a status-tinted background wash and shimmer sweep, accompanied by a compact top HUD toast.
 - **Sticky top status summary bar + hover popover & one-click jump**
   - Appears at the top of the sidebar only when active sessions exist (`等你` / `出错` / `运行` / `后台` / `未读`).
   - Hovering any status pill (e.g. `运行`) or `⚡ 下一条` opens a live-updating floating popover listing the matching sessions with their project color badge, custom group / git branch (when present), elapsed duration & stale alert; clicking any item jumps directly to that session.
   - Clicking a pill cycles through every session in that state, auto-expands collapsed groups or Color Tabs' "Show more", smoothly scrolls, flashes a highlight ring, and jumps directly to the session.
-- **Elapsed duration badge + stale alert**
-  - Persists state entry timestamps in `localStorage` across hot reloads and displays a compact monospace duration (`45s`, `3m`, `18m`) on running, background and waiting rows.
-  - Auto-hides on row hover so native more-options buttons stay clear.
+- **Dynamic zero-overlap `在看`, elapsed timer & last-active badges**
+  - Renders a clean single-border focus frame + `在看` badge on the currently viewed session, persists state entry timestamps in `localStorage` across hot reloads, and displays compact monospace durations (`45s`, `3m`, `18m`) or last-active age tags.
+  - Dynamically measures any visible native trailing controls (status dots, nested child-count pills like `8`, PR icons) to keep a clean `6px` gap with zero overlap, and auto-hides on row hover so native controls stay clear.
   - Highlights long-running `running` / `background` timers (e.g. `18m!`) once they exceed your configured threshold.
 - **Live preview in the Mac app**
   - Preview all 6 states, summary pills, timers, animations, palettes, intensities and light/dark sidebar backgrounds directly inside **Claude Desktop Mods** before applying.

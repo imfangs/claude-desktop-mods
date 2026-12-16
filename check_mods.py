@@ -136,6 +136,28 @@ def check_versions(mods, base):
     return problems
 
 
+def check_shortcut_collisions(mods):
+    """Ensure no two mods claim the exact same default keyboard shortcut."""
+    claimed = {}
+    problems = []
+    for _, manifest in mods:
+        mod_id = manifest.get("id", "?")
+        for spec in manifest.get("settings", []):
+            if spec.get("type") != "shortcut":
+                continue
+            raw = str(spec.get("default") or "").strip()
+            for token in (part.strip() for part in raw.split(",")):
+                if not token or token.lower() == "none":
+                    continue
+                norm = token.lower()
+                owner = f"{mod_id}.{spec.get('key')}"
+                if norm in claimed:
+                    problems.append(f"default shortcut {token!r} collides between {claimed[norm]} and {owner}")
+                else:
+                    claimed[norm] = owner
+    return problems
+
+
 def main():
     mods = load_mods()
     folders = sorted(os.listdir(MODS))
@@ -143,6 +165,7 @@ def main():
                 if os.path.isdir(os.path.join(MODS, name)) and name not in {os.path.basename(f) for f, _ in mods}]
     for folder, manifest in mods:
         problems += [f"mods/{os.path.basename(folder)}: {p}" for p in check_mod(folder, manifest)]
+    problems += check_shortcut_collisions(mods)
     if not problems:
         problems += check_bundle(mods)
     if "--base" in sys.argv:

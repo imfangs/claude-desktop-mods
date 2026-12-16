@@ -32,66 +32,86 @@ Color-codes every individual session row in Claude's Code sidebar across **6 liv
 | **Failed / Error** | Red `#EF4444` | Red accent bar + soft red tint | Error class & indicator markers |
 | **Idle** | Untouched | Clean native look | Default |
 
-- **Priority inbox shortcut + reading-anchor float highlight (default ``⌥` ``, customizable key recorder)**: Press the shortcut (or click `⚡ 下一条` in the top bar) to cycle through active sessions in **`Failed → Waiting → Unread → Running → Background`** order. Click the shortcut field in **Claude Desktop Mods** to record any custom modifier+key combo, a **solo modifier tap** (e.g. Left `⌥`, ignoring combos/drags/holds), or a **double-tap modifier** (e.g. 2× Left `⌥`). Upon switching, it auto-expands collapsed groups and scrolls directly to where you should look — error card for failed, approval/question card for waiting, the start of the final assistant reply for unread, or the latest progress row for running/background — lifting the target block with a smooth **float + status color wash + light sweep** animation and a compact HUD toast.
-- **Sticky top status summary bar + one-click jump**: Appears at the top of the sidebar only when active sessions exist (`⚡ Next` plus `Failed → Waiting → Running → Background → Unread` pills). Click any pill to cycle through matching sessions and auto-expand collapsed sections or Color Tabs' "Show more".
-- **Elapsed duration badge + stale alert**: Compact monospace timer chip (`45s`, `3m`, `18m`) on running, background, and waiting rows, positioned cleanly to the left of Claude's native status dot with zero overlap. Entry timestamps persist in `localStorage` across hot reloads, auto-fade on row hover so native controls stay clear, and highlight amber (`18m!`) once a running/background session exceeds your configured threshold (default `15 min`).
-- **Customizable look**: 4 palettes (`Classic`, `Warm Claude`, `Vivid`, `Soft pastel`), 4 row styles (`tint-bar`, `tint`, `bar`, `outline`), and 3 intensity levels.
+- **Multi-shortcut strict priority triage + latest-query reading anchor (default ``⌥` ``, up to 3 active shortcuts)**: Press any bound shortcut (or click `⚡ 下一条`) to cycle active sessions strictly in **`Failed → Waiting → Unread → Running → Background`** order with 5-minute round-robin memory (no premature snap-back, instant preemption on state transitions, and collapsed parent child-rollup dots ignored). Click `+` in the Mac app to bind up to **3 simultaneous shortcuts** mixing combos, solo left/right modifier taps, or double-tap modifiers. Jumping into `waiting` / `unread` sessions anchors your **latest user query** at the top of the viewport with a **2.6s float + status tint + sweep** animation (plus anti-auto-scroll settle guard; configurable to `latest-reply`).
+- **Sticky top status summary bar + hover session popover**: Appears at the top of the sidebar only when active sessions exist (`⚡ Next` plus `Failed → Waiting → Running → Background → Unread` pills), with hover popovers listing matching sessions & projects and one-click jump.
+- **Zero-overlap `在看` / elapsed timer / last-active tags**: Clean single-border focus frame on the currently viewed session, elapsed timers (`45s`, `3m`, `18m!`) and last-active age tags dynamically offset `6px` clear of any native right-side status dots or nested-session count pills, auto-fading on hover.
+- **Customizable look**: 4 palettes (`Classic`, `Warm Claude`, `Vivid`, `Soft pastel`), 4 row styles (`tint-bar`, `tint`, `bar`, `outline`), 3 intensity levels, plus custom colors & softer brightness for focused/background rows.
 
 <p align="center">
   <img src="docs/palettes-styles.png" alt="4 status color palettes and 4 row highlight styles" width="700">
 </p>
 
-### 2. Bubble-Style Topic Workspace ([Topic Board](mods/topic-board))
+### 2. Enhanced Search & Message History Timeline ([Smart Search](mods/smart-search))
+
+Takes over native **`⌘K`** (plus **`⌥K`** / **`⌥H`**) for fast recall across long histories and scheduled tasks:
+
+- **Real backend time windows + incremental caching**: Pushes `sinceMs` directly to Claude's search backend (`1d / 2d / 3d / 7d / 30d / All`);
+- **Clean user-only scope**: Filters out AI response & tool noise by default, alongside `All messages`, `Title & project`, and Scheduled Tasks filters;
+- **Cross-session Message History timeline (`⌥H`)**: Reverse-chronological stream of your sent prompts with project filters, copy, and highlight-on-jump.
+
+### 3. Recent Sessions, Project Header Tag, Message Minimap & Tab Localization
+
+- **[Recent Sessions](mods/recent-sessions) (`⌥R`)**: Codex-style flat chronological sidebar view (`Today / 3d / 7d / All`) backed by real React Fiber activity timestamps and Color Tabs project pills.
+- **[Session Project Tag](mods/session-project-tag)**: Shows a colored project tag before the session title in the header bar with a one-click sidebar locate flash.
+- **[User Message Minimap](mods/user-message-minimap) (`⌥M`)**: Edge-dockable minimap rail & outline drawer for your own sent messages with drag-to-snap, hover preview, and amber/indigo themes.
+- **[Tab 汉化](mods/tab-zh-cn)**: Crash-proof in-place leaf text Chinese localization for tabs & sidebar chrome (conversation prose, code, terminal, and project/session names excluded).
+
+### 4. Bubble-Style Topic Workspace ([Topic Board](mods/topic-board))
 
 Adds a native-feeling **`Topics`** button at the top of the sidebar (default shortcut `⌥T`) that opens a full-page Topic focus board right inside Claude Desktop:
 
 - **Upper area · Proportional Bubble Treemap (or Bento Grid)**: 9 soft semantic nature palettes (`Work`, `Creation`, `Tools`, `Exploration`, `Learning`, `Expression`, `Relationship`, `Care`, `Mixed`). Tile area scales smoothly with your attention weight and assigned session count; create, edit, adjust weight (`−`/`+`), or delete Topics anytime, with live status badges per Topic.
-- **Lower area · Unassigned Sessions Pool + Two-Way Drag & Drop**: Lists every unassigned sidebar session with instant search and `All / Active` filtering. Drag sessions into any Topic, between Topics, or back out to the unassigned pool — or use the quick `+` button. Click any session to jump straight to it.
+- **Lower area · Unassigned Sessions Pool + Two-Way Drag & Drop**: Lists every unassigned sidebar session with instant search and `All / Active` filtering. Drag sessions into any Topic, between Topics, or back out to the unassigned pool — or use the quick `+` button. Clicking any sidebar session or triggering a triage jump automatically closes the board with zero Esc lock-in.
 - **Surface styles**: `Auto`, `Herbarium` (warm light paper), or `Night` (deep slate).
 
-### 3. Colored Project Blocks ([Color Tabs](mods/color-tabs))
+### 5. Colored Project Blocks ([Color Tabs](mods/color-tabs))
 
-Turns each project section and scheduled routines group into an Arc-style colored block:
+Turns each project section, Recents block, and scheduled routines group into an Arc-style colored block:
 
-- Pick from **2,000+ Lucide icons** and custom colors per project right inside Claude;
+- Pick from **2,000+ Lucide icons** and workspace colors right inside Claude;
 - Limit visible rows per block with an expandable "Show more";
-- Choose from 8 block-level running animations (`orbit`, `pulse`, `shimmer`, `breathe`, `bar`, `spinner`, `sparks`, `dot`) or `none` when pairing with per-session animations.
+- Status-synced running/completed marks and 8 block-level running animations (`orbit`, `pulse`, `shimmer`, `breathe`, `bar`, `spinner`, `sparks`, `dot`).
 
-### 3. Live Animated Preview in the Mac App
+### 6. Live Animated Preview in the Mac App
 
-Expand **Session Status Glow** or **Color Tabs** settings to preview all 6 session states, summary pills, elapsed/stale timers, animations, palettes, and light/dark sidebar backgrounds at 60 fps before clicking **Apply**.
+Expand **Session Status Glow**, **Color Tabs**, or **Topic Board** settings to preview effects at 60 fps across light/dark surfaces before clicking **Apply**.
 
 <p align="center">
   <img src="docs/app-live-preview.png" alt="Menu bar app with live animated preview card and no-restart hot reload bar" width="720">
 </p>
 
-### 4. Hot Reload Without Restarting Claude + Closed-Loop Verification
+### 7. Runtime v3 Incremental Hot Reload + Live Telemetry
 
-- **Hot reload**: Click **Hot reload** in the bottom bar, Settings, or menu bar to rebuild and inject updated mod code straight into the running Claude window without killing active sessions or background tasks.
-  - **CSP-safe & fast**: Large static JSON assets (such as Lucide icons) are primed once via lock-step `copy()` chunks + `JSON.parse` into `window.__cdmAssets` (zero `eval`, never trips page `unsafe-eval` CSP). Subsequent reloads inject only the compact ~68 KB JS bundle directly at DevTools Console top level.
-  - **Clipboard-safe & focus-locked**: Snapshots and restores `NSPasteboard.general` around every reload and strictly verifies `CFEqual(focusedWindow, devTools)` before sending keystrokes.
-  - **Auto-persist on quit**: When you eventually quit Claude Desktop naturally, the menu bar app silently runs `install.py --write-only` so your next cold launch loads the latest bundle automatically.
-- **Closed-loop CLI (`dev_loop.py`)**: Trigger hot reload and read live sidebar DOM & React state back as JSON from Terminal:
+- **Hot reload**: Supports both full and **single-mod incremental hot reload** straight into the running Claude window without interrupting active sessions or background tasks.
+  - **CSP-safe & asset-cached**: Large static JSON assets prime once via lock-step `copy()` chunks + `JSON.parse` into `window.__cdmAssets` (zero `eval`).
+  - **Clipboard-safe, focus-locked & auto-persisted**: Snapshots/restores `NSPasteboard.general`, guards `CFEqual(focusedWindow, devTools)`, and persists into `Preferences` when Claude quits naturally.
+- **Closed-loop CLI (`dev_loop.py`)**:
 
 ```bash
-python3 dev_loop.py all      # Hot-reload and verify live DOM/Fiber state
-python3 dev_loop.py reload   # Hot-reload only
-python3 dev_loop.py verify   # Read current live DOM/state JSON only
+python3 dev_loop.py all [mod-id]    # Hot-reload (all or single mod) and verify live DOM/Fiber state
+python3 dev_loop.py reload [mod-id] # Hot-reload only
+python3 dev_loop.py verify          # Read current live DOM/state JSON only
+python3 dev_loop.py stats           # Report host RSS + Runtime v3 per-mod CPU/DOM/CSS/storage stats
 ```
 
-### 5. Automatic `Claude` & `Claude-3p` Support
+### 8. Automatic `Claude` & `Claude-3p` Support
 
 Automatically detects whether your active Claude Desktop profile is standard `Claude` (`~/Library/Application Support/Claude`, `https://claude.ai`) or custom-3p `Claude-3p` (`~/Library/Application Support/Claude-3p`, `app://localhost`).
 
 ---
 
-## Mods
+## Mods (8 Built-in)
 
-| Mod | What it does | Preview |
-| --- | --- | --- |
-| [Session Status Glow](mods/session-status-glow) | Per-session 6-state color coding (including background commands), priority inbox shortcut with float highlight, sticky summary bar, elapsed timers & animations. | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow preview" width="200"> |
-| [Topic Board](mods/topic-board) | Bubble-style full-page Topic focus board inside Claude Desktop with proportional treemap tiles, unassigned session pool, and two-way drag-and-drop. | Live preview in app |
-| [Color Tabs](mods/color-tabs) | Turns each project in the sidebar into a colored block with its own Lucide icon, row limit, and optional running animation. | <img src="mods/color-tabs/preview.png" alt="Color Tabs in Claude's sidebar" width="200"> |
+| Mod | Default Shortcut | What it does | Preview |
+| --- | --- | --- | --- |
+| [Session Status Glow](mods/session-status-glow) | ``⌥` `` (up to 3) | Per-session 6-state color coding, strict priority multi-shortcut triage with latest-query anchor, sticky summary bar + hover popover, dynamic zero-overlap badges & animations. | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow preview" width="180"> |
+| [Smart Search](mods/smart-search) | `⌘K` / `⌥K`, `⌥H` | Backend time-window search (`1d–30d/All`), user-only mode, Scheduled Tasks search, and cross-session Message History timeline. | Instant modal |
+| [Recent Sessions](mods/recent-sessions) | `⌥R` | Codex-style flat recent chats timeline (`Today / 3d / 7d / All`) with colored project pills and relative times. | Inline sidebar view |
+| [Session Project Tag](mods/session-project-tag) | — | Colored project tag pill before the session title in the header bar with quick sidebar locate flash. | Header bar pill |
+| [User Message Minimap](mods/user-message-minimap) | `⌥M` | Dockable edge minimap rail & outline drawer for your sent messages with hover previews and jump. | Edge rail / drawer |
+| [Topic Board](mods/topic-board) | `⌥T` | Bubble-style full-page Topic focus board inside Claude Desktop with proportional treemap tiles, unassigned session pool, and two-way drag-and-drop. | Live preview in app |
+| [Color Tabs](mods/color-tabs) | — | Turns each project, Recents, and routines group into a colored block with Lucide icons, row limits, and running animations. | <img src="mods/color-tabs/preview.png" alt="Color Tabs in Claude's sidebar" width="180"> |
+| [Tab 汉化](mods/tab-zh-cn) | — | Crash-proof in-place Chinese localization for tabs and sidebar chrome, isolating prose, code, and names. | In-place UI labels |
 
 Want to build your own mod? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -165,5 +185,5 @@ Uninstalling only removes the `cdm` snippet and backup file, restoring Developer
 
 ## Credits & License
 
-- Built upon [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods).
+- Built upon [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods), with major contributions from [@hangvlog](https://github.com/hangvlog) (`Smart Search`, `Recent Sessions`, `Session Project Tag`, `User Message Minimap`, `Tab 汉化`, and Runtime v3 telemetry).
 - MIT License. Lucide icons are under the ISC license — see [`mods/color-tabs/LUCIDE-LICENSE`](mods/color-tabs/LUCIDE-LICENSE).

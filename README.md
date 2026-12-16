@@ -31,68 +31,86 @@
 | **出错 / 失败（Failed）** | 警示红 `#EF4444` | 警示红条 + 柔红底色 | 错误类名与错误状态标识 |
 | **空闲（Idle）** | 无着色 | 保持原厂清爽样式 | 默认态 |
 
-- **优先级快捷键清队列 + 精准阅读定位与浮动高亮（默认 ``⌥` ``，支持应用内自定义录制）**：按快捷键（或点侧边栏顶部 `⚡ 下一条`）按 **`出错 → 待输入 → 未读 → 运行中 → 后台`** 顺序逐个切换活跃会话；在 **Claude Desktop Mods** 设置页点击快捷键框可直接录制**任意组合键**，也支持**轻点单个修饰键**（如 `左⌥` / `右⌥`，自动过滤组合键、鼠标拖选与长按）或**双击单个修饰键**（如 `双击左⌥`）。切入后会自动展开折叠分组并精准定位到你该开始看的位置：报错会话定位错误卡片、待输入会话定位审批/提问卡、未读会话跳过过渡工具调用直达最终答复正文开头、运行中/后台会话定位到最新进展行；目标区块同步呈现 **2.6 秒柔和上浮 + 状态底色呼吸 + 光带掠过** 动效，顶部附轻巧队列浮标。
-- **顶部吸顶状态胶囊汇总条 + 一键跳转**：仅在有活跃会话时出现于侧边栏顶部（含 `⚡ 下一条` 与 `出错 → 等你 → 运行 → 后台 → 未读` 胶囊）。点击任意胶囊可循环跳转对应状态并自动展开被折叠的分组或 `Color Tabs` 的“Show more”。
-- **轻量耗时标尺 + 超时提醒**：在 `运行中` / `后台` / `等你` 会话右侧显示紧凑等宽计时芯片（如 `45s`、`3m`、`18m`），自动避开原生浮动状态点零重叠，起始时间持久化在 `localStorage`（热重载不归零），鼠标悬停时自动淡出不遮挡原生按钮；运行或后台超过设定阈值（默认 `15 min`）会亮琥珀提醒（如 `18m!`）。
-- **4 套配色 × 4 种行样式 × 3 档强度**：支持 Classic / Warm Claude / Vivid / Soft pastel 配色，色条+底色 / 纯底色 / 仅左侧色条 / 轮廓描边自由组合。
+- **多快捷键严格优先级清队列 + 最新提问阅读锚点（默认 ``⌥` ``，最多 3 键同时生效）**：按快捷键（或点侧边栏顶部 `⚡ 下一条`）严格按 **`出错 → 待输入 → 未读 → 运行中 → 后台`** 顺序整轮切换活跃会话（5 分钟整轮防回弹，状态变化自动抢占；自动过滤折叠父会话的子会话未读汇总点）。在 **Claude Desktop Mods** 设置页可点击 `+ 添加快捷键` 同时绑定最多 **3 个快捷键**，自由混搭组合键、单按左/右修饰键或双击修饰键。切入待输入/未读会话时，默认将你**最新一条提问**顶在视口上方并施加 **2.6 秒柔和上浮 + 状态底色呼吸 + 扫光**（附防自动滚底复校，也可切换为最新回复锚点），一眼唤回上下文直接顺着读 AI 回复。
+- **顶部吸顶状态胶囊汇总条 + 悬停预览弹窗**：仅在有活跃会话时出现于侧边栏顶部（含 `⚡ 下一条` 与 `出错 → 等你 → 运行 → 后台 → 未读` 胶囊），悬停可预览各状态下的会话列表与所属项目，点击直达并自动展开折叠分组。
+- **动态避让的 `在看` / 耗时 / 最后活跃标**：在当前在看行显示干净单层聚焦框与 `在看` 标，在活跃行显示耗时芯片（如 `45s`、`3m`、`18m!`）或最后活跃时间；动态测量右侧所有原生圆点与子会话数字胶囊并留出 `6px` 零重叠间距，悬停时自动淡出不遮挡原生菜单。
+- **4 套配色 × 4 种行样式 × 3 档强度 + 自定义「在看 / 后台」柔和亮度**：支持 Classic / Warm Claude / Vivid / Soft pastel 配色，色条+底色 / 纯底色 / 仅左侧色条 / 轮廓描边自由组合。
 
 <p align="center">
   <img src="docs/palettes-styles.png" alt="4 套状态配色方案与 4 种行高亮样式对比" width="700">
 </p>
 
-### 2. Bubble 风格 Topic 关注工作面板（[Topic Board](mods/topic-board)）
+### 2. 增强搜索与消息历史时间线（[Smart Search](mods/smart-search)）
+
+接管原生 **`⌘K`**（或按 **`⌥K`** / **`⌥H`**），专为海量历史会话与定时任务设计的快速找回工具：
+
+- **真后端时间窗 + 增量缓存**：直接把 `sinceMs` 推给搜索后端，支持 `近1天 / 近2天 / 近3天 / 近7天 / 近30天 / 全部`；
+- **降噪检索**：默认 **`仅用户消息`** 过滤 AI 长回复与工具日志，也支持 `全部消息`、`仅标题与项目` 与定时任务独立筛选；
+- **跨会话「我的消息历史时间线」（`⌥H`）**：倒序浏览你在所有会话里发过的提问，支持项目筛选、一键复制与点选后高亮直达原消息。
+
+### 3. Codex 风格最近对话、项目标签与我的消息缩略图
+
+- **[Recent Sessions](mods/recent-sessions)（`⌥R`）**：侧边栏顶部闹铃入口，按真实活跃时间把跨项目会话扁平列出（`今天 / 近3天 / 近7天 / 全部`），附彩色项目小标签与相对时间。
+- **[Session Project Tag](mods/session-project-tag)**：在对话顶栏标题前挂出彩色所属项目标签，点击可一键定位回侧边栏对应行并慢闪 2 秒。
+- **[User Message Minimap](mods/user-message-minimap)（`⌥M`）**：在对话边缘渲染「我的消息」刻线缩略图与提纲抽屉，支持左右边缘拖拽吸附、悬停预览、视口同步与琥珀/靛蓝配色切换。
+- **[Tab 汉化](mods/tab-zh-cn)**：React 安全的原地叶节点文本汉化，仅翻译 Tab 与侧边栏界面词，严格隔离对话正文、代码与项目/会话名称。
+
+### 4. Bubble 风格 Topic 关注工作面板（[Topic Board](mods/topic-board)）
 
 在侧边栏顶部新增原生入口 **`Topics`**（默认快捷键 `⌥T`），一键展开整页关注空间，按“正在关注的事情”而不只是文件夹来组织并发会话：
 
 - **上半区 · Bubble 方形面积铺满（支持一键切规整网格）**：采用 9 种温润莫兰迪性质色（工作 / 创作 / 工具 / 探索 / 学习 / 表达 / 关系 / 照顾 / 综合），面积随关注权重与归属会话数动态变化；每个 Topic 支持手动新建、编辑名称与一句话焦点、调整权重（`−` / `+`）及删除，并实时汇总内部会话的活跃状态。
-- **下半区 · 未归类会话池 + 完整双向拖拽**：自动同步所有尚未归类的会话（带实时搜索与 `全部 / 仅活跃` 筛选）；支持将下方会话**拖进任意 Topic**、**跨 Topic 互拖**、**拖回下方移出**，也支持点击 `+` 一键快速归类；点击任意会话即刻跳转并收起面板。
+- **下半区 · 未归类会话池 + 完整双向拖拽**：自动同步所有尚未归类的会话（带实时搜索与 `全部 / 仅活跃` 筛选）；支持将下方会话**拖进任意 Topic**、**跨 Topic 互拖**、**拖回下方移出**，也支持点击 `+` 一键快速归类；点击左侧任意会话或按快捷键切会话时面板自动切走，无 Esc 锁定感。
 - **三种表面风格**：`自动跟随系统`、`纸上花园（温润浅色）`、`静夜（深蓝灰）`，在面板顶栏一键切换。
 
-### 3. 项目彩色卡片（[Color Tabs](mods/color-tabs)）
+### 5. 项目彩色卡片（[Color Tabs](mods/color-tabs)）
 
-像 Arc 浏览器标签组一样，把侧边栏的每个项目分组与定时任务变成带自定义图标和颜色的彩色卡片：
+像 Arc 浏览器标签组一样，把侧边栏的每个项目分组、Recents 区块与定时任务变成带自定义图标和颜色的彩色卡片：
 
-- 点击分组图标即可从 **2,000+ Lucide 图标** 与调色板中自由挑选；
+- 点击分组图标即可从 **2,000+ Lucide 图标** 与工作区调色板中自由挑选；
 - 支持设置每个项目块默认展示的最近会话条数，其余收进“Show more”；
-- 支持 8 种项目块级运行动效（流光环绕、脉冲边框、扫光、呼吸底色、底部进度条、图标转圈、星火、角标圆点）或设为 `None` 与 `Session Status Glow` 的单行流光搭配。
+- 支持状态同步运行/完成标与 8 种项目块级运行动效（流光环绕、脉冲边框、扫光、呼吸底色、底部进度条、图标转圈、星火、角标圆点）。
 
-### 3. 菜单栏 App 内置实时动态预览（Live Preview）
+### 6. 菜单栏 App 内置实时动态预览（Live Preview）
 
-展开 `Session Status Glow` 或 `Color Tabs` 的设置后，无需先点 **Apply**、也不用等真实会话触发各种状态，顶部会 60fps 实时渲染：
-- 顶部状态胶囊汇总条、全部 6 种会话状态行、耗时芯片与超时态、全部运行/后台动效；
-- 右上角支持一键切换**深色底 / 浅色底**，提前核对两种外观下的对比度。
+展开 `Session Status Glow`、`Color Tabs` 或 `Topic Board` 的设置后，无需先点 **Apply**、也不用等真实会话触发各种状态，顶部会 60fps 实时渲染，右上角支持一键切换**深色底 / 浅色底**。
 
 <p align="center">
   <img src="docs/app-live-preview.png" alt="菜单栏应用内置实时预览卡片与免重启热重载入口" width="720">
 </p>
 
-### 4. 免重启热重载 + 自动化闭环验证
+### 7. Runtime v3 免重启增量热重载 + 性能遥测闭环
 
-- **Hot reload（不重启 Claude）**：修改 Mod 代码、切换 Mod 开关或升级版本时，点击底部蓝条、Settings 或右上角菜单栏的 **Hot reload**，直接将最新代码热注入正在运行的 Claude Desktop，**不中断进行中的会话与后台跑批任务**。
-  - **CSP 安全与极速重载**：将大型静态图标 JSON 拆出，首次通过锁步 `copy()` 回执与 `JSON.parse` 缓存至 `window.__cdmAssets`（零 `eval`，不触碰页面 `unsafe-eval` CSP）；后续仅需将 ~68 KB 精简代码一次性注入，秒级完成。
-  - **剪贴板无痕保护**：热重载前完整快照系统剪贴板并在结束后自动还原；严格校验焦点位于独立 DevTools 窗口，绝不误向聊天框输入字符。
-  - **退出自动持久化**：平时免重启立即生效；当你下次自然退出 Claude Desktop 时，菜单栏 App 会在后台静默把最新 bundle 写入 `Preferences`，下次冷启无缝衔接。
-- **CLI 闭环驱动（`dev_loop.py`）**：一条命令即可在终端完成“免重启热重载 + 真机 DOM/React 状态回读验证”：
+- **Hot reload（不重启 Claude）**：支持全量热重载与**单 Mod 增量热重载**，直接将最新代码热注入正在运行的 Claude Desktop，**不中断进行中的会话与后台跑批任务**。
+  - **CSP 安全与资产复用**：大型静态 JSON 资产通过锁步 `copy()` 回执与 `JSON.parse` 缓存至 `window.__cdmAssets`（零 `eval`，不触碰页面 `unsafe-eval` CSP）；后续增量更新秒级完成。
+  - **剪贴板无痕保护与退出自动持久化**：热重载前完整快照剪贴板并在结束后还原；严格校验焦点位于独立 DevTools 窗口；下次自然退出 Claude 时静默持久化进 `Preferences`。
+- **CLI 闭环驱动（`dev_loop.py`）**：
 
 ```bash
-python3 dev_loop.py all      # 先热重载，再回读侧边栏真实 DOM 与状态 JSON
-python3 dev_loop.py reload   # 仅触发免重启热重载
-python3 dev_loop.py verify   # 仅回读当前运行中的 Mod 与各会话行状态
+python3 dev_loop.py all [mod-id]    # 热重载（全量或单 Mod），随后回读真机 DOM/状态 JSON
+python3 dev_loop.py reload [mod-id] # 仅触发免重启热重载
+python3 dev_loop.py verify          # 仅回读当前运行中的 Mod 与各会话行状态
+python3 dev_loop.py stats           # 输出宿主机 RSS 与 Runtime v3 单 Mod CPU/DOM/内存遥测
 ```
 
-### 5. 自动兼容标准版 `Claude` 与 `Claude-3p`
+### 8. 自动兼容标准版 `Claude` 与 `Claude-3p`
 
 自动识别当前活跃的 Claude Desktop 配置与日志目录（标准版 `~/Library/Application Support/Claude` + `https://claude.ai`，或第三方网关版 `~/Library/Application Support/Claude-3p` + `app://localhost`），开箱即用。
 
 ---
 
-## 内置 Mods 一览
+## 内置 Mods 一览（8 个）
 
-| Mod | 说明 | 预览 |
-| --- | --- | --- |
-| [Session Status Glow](mods/session-status-glow) | 单条会话 6 状态着色（含后台命令检测）、优先级快捷键清队列与浮动高亮、顶部吸顶胶囊条、耗时标尺与多种动效 | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow 预览" width="200"> |
-| [Topic Board](mods/topic-board) | Claude 内置 Bubble 风格整页 Topic 关注工作面板：手动建 Topic、方形面积铺满、未归类会话池与完整双向拖拽 | 应用内实时预览 |
-| [Color Tabs](mods/color-tabs) | 将侧边栏各项目与定时任务变成带 Lucide 图标的彩色分组块，支持折叠条数与块级运行动效 | <img src="mods/color-tabs/preview.png" alt="Color Tabs 预览" width="200"> |
+| Mod | 默认快捷键 | 说明 | 预览 |
+| --- | --- | --- | --- |
+| [Session Status Glow](mods/session-status-glow) | ``⌥` ``（最多 3 键） | 单条会话 6 状态着色（含后台命令检测）、严格优先级多键清队列与最新提问锚点、吸顶汇总条悬停弹窗、动态避让 `在看`/耗时/活跃标 | <img src="mods/session-status-glow/preview.png" alt="Session Status Glow 预览" width="180"> |
+| [Smart Search](mods/smart-search) | `⌘K` / `⌥K`、`⌥H` | 真后端时间窗增强搜索（1d–30d/全部）、仅用户消息降噪、定时任务检索与跨会话消息历史时间线 | 面板内一键唤起 |
+| [Recent Sessions](mods/recent-sessions) | `⌥R` | Codex 风格「最近对话」扁平时间线（今天/近3天/近7天/全部），带彩色项目标签与相对时间 | 侧边栏原地切换 |
+| [Session Project Tag](mods/session-project-tag) | — | 对话顶栏标题前显示彩色所属项目标签，点击一键定位回侧边栏行并慢闪提示 | 顶栏原生融合 |
+| [User Message Minimap](mods/user-message-minimap) | `⌥M` | 对话边缘「我的消息」刻线缩略图与提纲抽屉，支持左右拖拽吸附、悬停预览与一键跳转 | 对话边缘吸附 |
+| [Topic Board](mods/topic-board) | `⌥T` | Claude 内置 Bubble 风格整页 Topic 关注工作面板：方形面积铺满、未归类会话池与完整双向拖拽 | 应用内实时预览 |
+| [Color Tabs](mods/color-tabs) | — | 将侧边栏各项目、Recents 与定时任务变成带 Lucide 图标的彩色分组块，支持折叠条数与块级动效 | <img src="mods/color-tabs/preview.png" alt="Color Tabs 预览" width="180"> |
+| [Tab 汉化](mods/tab-zh-cn) | — | Tab 与侧边栏界面安全汉化，严格隔离正文、代码、终端与项目名 | 原地文本替换 |
 
 想写自己的 Mod？请参考 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
@@ -168,5 +186,5 @@ python3 install.py
 
 ## 致谢与许可
 
-- 基于 [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods) 演进扩展。
+- 基于 [thomasdqr/claude-desktop-mods](https://github.com/thomasdqr/claude-desktop-mods) 演进扩展，感谢协作者 [@hangvlog](https://github.com/hangvlog) 贡献 `Smart Search`、`Recent Sessions`、`Session Project Tag`、`User Message Minimap`、`Tab 汉化` 与 Runtime v3 性能遥测。
 - 开源许可：MIT。Lucide 图标采用 ISC 许可，详见 [`mods/color-tabs/LUCIDE-LICENSE`](mods/color-tabs/LUCIDE-LICENSE)。
