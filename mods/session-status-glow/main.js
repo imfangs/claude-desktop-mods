@@ -914,9 +914,10 @@ function activate(api) {
     ${animCss("background", BG_ANIMATION, true, bgLevel)}
     ${WAITING_CSS}
 
-    /* Orthogonal focus framing for the currently viewed conversation (placed after ROW_STYLE_CSS/TITLE_TINT_CSS so it wins cleanly) */
+    /* Orthogonal focus framing for the currently viewed conversation (placed after ROW_STYLE_CSS/TITLE_TINT_CSS so it wins cleanly).
+       Guard inner [data-row] so outer [data-ssg-has-cur="1"] and inner [data-row][data-selected="focused"] never paint duplicate borders. */
     [data-ssg-has-cur="1"]:not([data-ssg-state]),
-    [data-row-key^="code:"] [data-row][data-selected="focused"]:not([data-ssg-state]) {
+    [data-row-key^="code:"]:not([data-ssg-has-cur="1"]) [data-row][data-selected="focused"]:not([data-ssg-state]) {
       position: relative;
       border-radius: var(--df-radius-pill, 8px);
       background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.bg}%, transparent) !important;
@@ -929,17 +930,23 @@ function activate(api) {
                   inset 0 0 0 ${curLevel.ringW}px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.ring}%, transparent)${curLevel.shadow > 0 ? `,
                   0 2px 10px -2px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.shadow}%, rgba(0, 0, 0, 0.22))` : ""} !important;
     }
-    [data-row-key^="code:"] [data-row][data-selected="open"]:not([data-ssg-state]):not([data-ssg-has-cur="1"]) {
+    [data-ssg-has-cur="1"] [data-row] {
+      background: transparent !important;
+      background-image: none !important;
+      box-shadow: none !important;
+      border-color: transparent !important;
+    }
+    [data-row-key^="code:"]:not([data-ssg-has-cur="1"]):not([data-ssg-state]) [data-row][data-selected="open"]:not([data-ssg-state]):not([data-ssg-has-cur="1"]) {
       background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.openBg}%, transparent) !important;
       box-shadow: inset 0 0 0 1px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.openRing}%, transparent);
     }
     [data-ssg-has-cur="1"] [data-row-main-button],
-    [data-row-key^="code:"] [data-row][data-selected="focused"] [data-row-main-button] {
+    [data-row-key^="code:"]:not([data-ssg-has-cur="1"]) [data-row][data-selected="focused"] [data-row-main-button] {
       font-weight: 650 !important;
       color: var(--cds-text-primary, currentColor) !important;
     }
     [data-ssg-state][data-ssg-has-cur="1"],
-    [data-ssg-state][data-selected="focused"] {
+    [data-row-key^="code:"]:not([data-ssg-has-cur="1"]) [data-ssg-state][data-selected="focused"] {
       background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.activeBg}%, color-mix(in srgb, var(--ssg-color) 12%, transparent)) !important;
       box-shadow: inset ${curLevel.barW}px 0 0 0 color-mix(in srgb, ${CUR_ACCENT} ${curLevel.barAlpha}%, transparent),
                   inset 0 0 0 ${curLevel.ringW}px color-mix(in srgb, ${CUR_ACCENT} ${Math.min(82, curLevel.ring + 6)}%, transparent)${curLevel.shadow > 0 ? `,
