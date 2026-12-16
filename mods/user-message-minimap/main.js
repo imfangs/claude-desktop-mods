@@ -1,10 +1,13 @@
-// User Message Minimap: Automatically mounts a sleek right-edge minimap and expandable
+// User Message Minimap: Automatically mounts a sleek left/right-dockable minimap and expandable
 // outline showing ONLY real human-sent user messages inside every Claude Desktop session.
 // Filters out assistant replies, tool_result payloads, and system reminders; supports
-// hover scrub preview, live viewport sync, instant filtering, and one-click jump/highlight.
+// switchable high-contrast color schemes, drag-to-snap edge docking, hover scrub preview,
+// live viewport sync, instant filtering, and one-click jump/highlight.
 function activate(api) {
   const { sidebar } = api;
-  const DEFAULT_MODE = api.settings.defaultMode ?? "rail";
+  const DEFAULT_MODE = api.settings.defaultMode ?? "drawer";
+  const SETTING_DOCK_SIDE = api.settings.dockSide === "left" ? "left" : "right";
+  const SETTING_COLOR_SCHEME = api.settings.colorScheme === "indigo" ? "indigo" : "amber";
   const TOGGLE_SHORTCUT = api.settings.toggleShortcut ?? "Alt+KeyM";
   const DEFAULT_SORT = api.settings.sortOrder === "desc" ? "desc" : "asc";
   const MIN_MESSAGES = Math.max(1, Math.min(10, Number(api.settings.minMessages) || 1));
@@ -59,6 +62,8 @@ function activate(api) {
     close: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
     sort: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v10M5 13l-2.5-2.5M5 13l2.5-2.5M11 13V3M11 3L8.5 5.5M11 3l2.5 2.5"/></svg>',
     search: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>',
+    dockLeft: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/><path d="M11 8H8.2M9.7 6.5L8.2 8l1.5 1.5"/></svg>',
+    dockRight: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/><path d="M5 8h2.8M6.3 6.5L7.8 8l-1.5 1.5"/></svg>',
   };
 
   // ---- Styles ----
@@ -69,30 +74,133 @@ function activate(api) {
       z-index: 2147482900;
       pointer-events: none;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", system-ui, sans-serif;
-      --umm-accent: #6366F1;
-      --umm-accent-soft: rgba(99, 102, 241, 0.16);
-      --umm-bg: rgba(28, 28, 26, 0.86);
-      --umm-bg-solid: rgba(28, 28, 26, 0.96);
-      --umm-fg: #F3F2EE;
-      --umm-border: rgba(255, 255, 255, 0.12);
-      --umm-tick: rgba(243, 242, 238, 0.34);
-      --umm-tick-off: rgba(243, 242, 238, 0.17);
-      --umm-tick-hover: rgba(243, 242, 238, 0.82);
-      --umm-shadow: 0 12px 34px rgba(0, 0, 0, 0.38);
+      /* Default: Scheme A (Warm Amber, Dark) */
+      --umm-accent: #F59E0B;
+      --umm-accent-text: #FBBF24;
+      --umm-accent-soft: rgba(245, 158, 11, 0.18);
+      --umm-accent-border: rgba(245, 158, 11, 0.48);
+      --umm-bg: rgba(41, 40, 36, 0.93);
+      --umm-bg-solid: rgba(41, 40, 36, 0.98);
+      --umm-head-bg: rgba(49, 47, 42, 0.98);
+      --umm-card-bg: rgba(255, 250, 238, 0.042);
+      --umm-card-border: rgba(255, 245, 224, 0.09);
+      --umm-card-hover-bg: rgba(255, 250, 238, 0.085);
+      --umm-active-bg: rgba(245, 158, 11, 0.16);
+      --umm-active-border: rgba(245, 158, 11, 0.54);
+      --umm-fg: #F6F3EC;
+      --umm-muted: #A6A095;
+      --umm-border: rgba(236, 225, 200, 0.22);
+      --umm-divider: rgba(255, 248, 232, 0.11);
+      --umm-tick: rgba(246, 243, 236, 0.50);
+      --umm-tick-off: rgba(246, 243, 236, 0.22);
+      --umm-tick-hover: #FDE68A;
+      --umm-glow: rgba(245, 158, 11, 0.55);
+      --umm-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(245, 158, 11, 0.14);
+      --umm-toast-bg: rgba(46, 36, 18, 0.96);
+      --umm-toast-border: rgba(251, 191, 36, 0.52);
+      --umm-toast-fg: #FEF3C7;
+      --umm-swatch: #F59E0B;
     }
-    [data-umm-root][data-theme="light"] {
-      --umm-bg: rgba(250, 249, 246, 0.9);
-      --umm-bg-solid: rgba(250, 249, 246, 0.98);
-      --umm-fg: #1E1D1A;
-      --umm-border: rgba(30, 29, 26, 0.12);
-      --umm-tick: rgba(30, 29, 26, 0.32);
-      --umm-tick-off: rgba(30, 29, 26, 0.15);
-      --umm-tick-hover: rgba(30, 29, 26, 0.82);
-      --umm-shadow: 0 10px 28px rgba(0, 0, 0, 0.13);
+    [data-umm-root][data-scheme="amber"][data-theme="light"] {
+      --umm-accent: #D97706;
+      --umm-accent-text: #92400E;
+      --umm-accent-soft: rgba(217, 119, 6, 0.14);
+      --umm-accent-border: rgba(217, 119, 6, 0.44);
+      --umm-bg: rgba(255, 253, 249, 0.95);
+      --umm-bg-solid: rgba(255, 253, 249, 0.99);
+      --umm-head-bg: #FAF4E8;
+      --umm-card-bg: rgba(146, 64, 14, 0.035);
+      --umm-card-border: rgba(146, 64, 14, 0.11);
+      --umm-card-hover-bg: rgba(146, 64, 14, 0.075);
+      --umm-active-bg: rgba(245, 158, 11, 0.15);
+      --umm-active-border: rgba(217, 119, 6, 0.50);
+      --umm-fg: #231F18;
+      --umm-muted: #756B5B;
+      --umm-border: rgba(120, 88, 36, 0.24);
+      --umm-divider: rgba(120, 88, 36, 0.12);
+      --umm-tick: rgba(90, 74, 48, 0.46);
+      --umm-tick-off: rgba(90, 74, 48, 0.19);
+      --umm-tick-hover: #92400E;
+      --umm-glow: rgba(217, 119, 6, 0.42);
+      --umm-shadow: 0 12px 30px rgba(60, 42, 12, 0.15), 0 0 0 1px rgba(217, 119, 6, 0.11);
+      --umm-toast-bg: rgba(66, 40, 8, 0.95);
+      --umm-toast-border: rgba(245, 158, 11, 0.5);
+      --umm-toast-fg: #FFFBEB;
+      --umm-swatch: #D97706;
     }
+
+    /* Scheme B (Bright Slate Indigo, Dark & Light) */
+    [data-umm-root][data-scheme="indigo"] {
+      --umm-accent: #818CF8;
+      --umm-accent-text: #C7D2FE;
+      --umm-accent-soft: rgba(99, 102, 241, 0.25);
+      --umm-accent-border: rgba(129, 140, 248, 0.52);
+      --umm-bg: rgba(35, 38, 49, 0.93);
+      --umm-bg-solid: rgba(35, 38, 49, 0.98);
+      --umm-head-bg: rgba(43, 47, 61, 0.98);
+      --umm-card-bg: rgba(226, 232, 255, 0.045);
+      --umm-card-border: rgba(199, 210, 254, 0.10);
+      --umm-card-hover-bg: rgba(226, 232, 255, 0.09);
+      --umm-active-bg: rgba(99, 102, 241, 0.23);
+      --umm-active-border: rgba(129, 140, 248, 0.60);
+      --umm-fg: #F1F3FA;
+      --umm-muted: #9AA2BA;
+      --umm-border: rgba(165, 180, 252, 0.26);
+      --umm-divider: rgba(199, 210, 254, 0.11);
+      --umm-tick: rgba(224, 231, 255, 0.48);
+      --umm-tick-off: rgba(224, 231, 255, 0.21);
+      --umm-tick-hover: #E0E7FF;
+      --umm-glow: rgba(129, 140, 248, 0.58);
+      --umm-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(129, 140, 248, 0.18);
+      --umm-toast-bg: rgba(30, 27, 75, 0.95);
+      --umm-toast-border: rgba(165, 180, 252, 0.52);
+      --umm-toast-fg: #EEF2FF;
+      --umm-swatch: #818CF8;
+    }
+    [data-umm-root][data-scheme="indigo"][data-theme="light"] {
+      --umm-accent: #4F46E5;
+      --umm-accent-text: #3730A3;
+      --umm-accent-soft: rgba(79, 70, 229, 0.13);
+      --umm-accent-border: rgba(79, 70, 229, 0.42);
+      --umm-bg: rgba(251, 252, 255, 0.95);
+      --umm-bg-solid: rgba(251, 252, 255, 0.99);
+      --umm-head-bg: #F2F4FC;
+      --umm-card-bg: rgba(79, 70, 229, 0.035);
+      --umm-card-border: rgba(79, 70, 229, 0.11);
+      --umm-card-hover-bg: rgba(79, 70, 229, 0.075);
+      --umm-active-bg: rgba(79, 70, 229, 0.13);
+      --umm-active-border: rgba(79, 70, 229, 0.46);
+      --umm-fg: #1C2033;
+      --umm-muted: #646C88;
+      --umm-border: rgba(79, 70, 229, 0.24);
+      --umm-divider: rgba(79, 70, 229, 0.12);
+      --umm-tick: rgba(55, 48, 163, 0.38);
+      --umm-tick-off: rgba(55, 48, 163, 0.17);
+      --umm-tick-hover: #3730A3;
+      --umm-glow: rgba(79, 70, 229, 0.44);
+      --umm-shadow: 0 12px 30px rgba(30, 35, 80, 0.15), 0 0 0 1px rgba(79, 70, 229, 0.11);
+      --umm-toast-bg: rgba(30, 27, 75, 0.95);
+      --umm-toast-border: rgba(129, 140, 248, 0.5);
+      --umm-toast-fg: #EEF2FF;
+      --umm-swatch: #4F46E5;
+    }
+
     [data-umm-root][hidden] { display: none !important; }
 
-    /* Compact right-edge minimap rail */
+    /* Snap dock preview guide shown while dragging across left/right edges */
+    [data-umm-snap-guide] {
+      position: fixed;
+      pointer-events: none;
+      width: 6px;
+      border-radius: 999px;
+      background: var(--umm-accent);
+      opacity: 0.72;
+      box-shadow: 0 0 16px var(--umm-glow);
+      transition: left 120ms ease, top 120ms ease, height 120ms ease;
+    }
+    [data-umm-snap-guide][hidden] { display: none !important; }
+
+    /* Compact edge minimap rail */
     [data-umm-rail] {
       position: fixed;
       pointer-events: auto;
@@ -100,21 +208,27 @@ function activate(api) {
       flex-direction: column;
       align-items: center;
       gap: 4px;
-      padding: 6px 5px;
+      padding: 8px 5px 6px;
       border-radius: 14px;
       background: var(--umm-bg);
       color: var(--umm-fg);
       border: 1px solid var(--umm-border);
-      box-shadow: var(--umm-shadow);
+      box-shadow: var(--umm-shadow), inset 0 2.5px 0 var(--umm-accent);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
-      opacity: 0.78;
-      transition: opacity 160ms ease, transform 160ms ease, border-color 160ms ease;
+      opacity: 0.94;
+      transition: opacity 160ms ease, border-color 160ms ease;
       user-select: none;
+      cursor: grab;
+    }
+    [data-umm-rail][data-dragging="1"] {
+      cursor: grabbing;
+      opacity: 1;
+      transition: none;
     }
     [data-umm-rail]:hover, [data-umm-rail][data-active-hover="1"] {
       opacity: 1;
-      border-color: color-mix(in srgb, var(--umm-accent) 42%, var(--umm-border));
+      border-color: var(--umm-accent-border);
     }
     [data-umm-rail][hidden] { display: none !important; }
 
@@ -134,13 +248,13 @@ function activate(api) {
       font-weight: 600;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-variant-numeric: tabular-nums;
-      color: var(--umm-accent);
+      color: var(--umm-accent-text);
       background: var(--umm-accent-soft);
-      border: 1px solid color-mix(in srgb, var(--umm-accent) 32%, transparent);
+      border: 1px solid var(--umm-accent-border);
       transition: background-color 120ms ease, transform 100ms ease;
     }
     .umm-rail-badge:hover {
-      background: color-mix(in srgb, var(--umm-accent) 26%, transparent);
+      background: color-mix(in srgb, var(--umm-accent) 28%, transparent);
       transform: scale(1.04);
     }
 
@@ -154,22 +268,22 @@ function activate(api) {
       width: 24px;
       height: 18px;
       border-radius: 6px;
-      color: var(--umm-fg);
-      opacity: 0.45;
-      transition: opacity 120ms ease, background-color 120ms ease;
+      color: var(--umm-muted);
+      transition: color 120ms ease, background-color 120ms ease;
     }
-    [data-umm-rail]:hover .umm-rail-step { opacity: 0.78; }
+    [data-umm-rail]:hover .umm-rail-step { color: var(--umm-fg); }
     .umm-rail-step:hover {
-      opacity: 1 !important;
+      color: var(--umm-fg) !important;
       background: color-mix(in srgb, var(--umm-fg) 10%, transparent);
     }
     .umm-rail-step:disabled {
-      opacity: 0.18 !important;
+      opacity: 0.24 !important;
       cursor: default;
       pointer-events: none;
     }
 
     .umm-ticks {
+      position: relative;
       display: flex;
       flex-direction: column;
       align-items: flex-end;
@@ -179,6 +293,9 @@ function activate(api) {
       overflow-y: auto;
       overscroll-behavior: contain;
       scrollbar-width: none;
+    }
+    [data-umm-root][data-dock="left"] .umm-ticks {
+      align-items: flex-start;
     }
     .umm-ticks::-webkit-scrollbar { display: none; }
 
@@ -194,6 +311,9 @@ function activate(api) {
       padding: 0 2px;
       flex-shrink: 0;
       border-radius: 4px;
+    }
+    [data-umm-root][data-dock="left"] .umm-tick-btn {
+      justify-content: flex-start;
     }
     .umm-tick-bar {
       display: block;
@@ -215,7 +335,7 @@ function activate(api) {
       width: 23px !important;
       height: 4.5px;
       background: var(--umm-accent);
-      box-shadow: 0 0 8px rgba(99, 102, 241, 0.58);
+      box-shadow: 0 0 8px var(--umm-glow);
     }
 
     /* Compact pill-only mode */
@@ -228,32 +348,41 @@ function activate(api) {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 10px;
+      padding: 6px 11px;
       border-radius: 999px;
       font-size: 11.5px;
       font-weight: 600;
       color: var(--umm-fg);
       background: var(--umm-bg);
-      border: 1px solid var(--umm-border);
+      border: 1px solid var(--umm-accent-border);
       box-shadow: var(--umm-shadow);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
-      opacity: 0.86;
+      opacity: 0.96;
       transition: opacity 140ms ease, border-color 140ms ease, transform 120ms ease;
       user-select: none;
     }
+    [data-umm-pill][data-dragging="1"] {
+      cursor: grabbing;
+      transition: none;
+    }
     [data-umm-pill]:hover {
       opacity: 1;
-      border-color: color-mix(in srgb, var(--umm-accent) 45%, var(--umm-border));
+      border-color: var(--umm-accent);
       transform: translateY(-1px);
     }
+    [data-umm-pill] .umm-pill-ico {
+      display: inline-flex;
+      color: var(--umm-accent);
+    }
     [data-umm-pill] .umm-pill-cnt {
-      padding: 0 5px;
+      padding: 0 6px;
       border-radius: 999px;
       font-size: 10.5px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      color: var(--umm-accent);
+      color: var(--umm-accent-text);
       background: var(--umm-accent-soft);
+      border: 1px solid var(--umm-accent-border);
     }
     [data-umm-pill][hidden] { display: none !important; }
 
@@ -267,7 +396,7 @@ function activate(api) {
       border-radius: 12px;
       background: var(--umm-bg-solid);
       color: var(--umm-fg);
-      border: 1px solid color-mix(in srgb, var(--umm-accent) 34%, var(--umm-border));
+      border: 1px solid var(--umm-accent-border);
       box-shadow: var(--umm-shadow);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
@@ -276,9 +405,16 @@ function activate(api) {
       gap: 6px;
       animation: umm-pop-left 110ms cubic-bezier(0.22, 1, 0.36, 1);
     }
+    [data-umm-root][data-dock="left"] [data-umm-preview] {
+      animation: umm-pop-right 110ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
     [data-umm-preview][hidden] { display: none !important; }
     @keyframes umm-pop-left {
       from { opacity: 0; transform: translateX(6px) scale(0.985); }
+      to   { opacity: 1; transform: translateX(0) scale(1); }
+    }
+    @keyframes umm-pop-right {
+      from { opacity: 0; transform: translateX(-6px) scale(0.985); }
       to   { opacity: 1; transform: translateX(0) scale(1); }
     }
     .umm-prev-head {
@@ -286,26 +422,27 @@ function activate(api) {
       align-items: center;
       gap: 6px;
       font-size: 11px;
-      opacity: 0.78;
+      color: var(--umm-muted);
     }
     .umm-idx-chip {
       display: inline-flex;
       align-items: center;
-      padding: 1px 5.5px;
+      padding: 1px 6px;
       border-radius: 5px;
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 600;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-variant-numeric: tabular-nums;
-      color: var(--umm-accent);
+      color: var(--umm-accent-text);
       background: var(--umm-accent-soft);
+      border: 1px solid color-mix(in srgb, var(--umm-accent) 26%, transparent);
     }
     .umm-prev-time {
       margin-left: auto;
       font-size: 10.5px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-variant-numeric: tabular-nums;
-      opacity: 0.72;
+      color: var(--umm-muted);
     }
     .umm-prev-body {
       font-size: 12.5px;
@@ -318,7 +455,7 @@ function activate(api) {
     }
     .umm-prev-hint {
       font-size: 10px;
-      opacity: 0.5;
+      color: var(--umm-muted);
     }
 
     /* Expanded floating drawer */
@@ -339,14 +476,36 @@ function activate(api) {
       -webkit-backdrop-filter: blur(16px);
       animation: umm-pop-left 140ms cubic-bezier(0.22, 1, 0.36, 1);
     }
+    [data-umm-root][data-dock="left"] [data-umm-drawer] {
+      animation: umm-pop-right 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    [data-umm-drawer][data-dragging="1"] {
+      animation: none;
+      opacity: 0.96;
+      border-color: var(--umm-accent);
+      user-select: none;
+    }
     [data-umm-drawer][hidden] { display: none !important; }
+
+    .umm-accent-bar {
+      height: 2.5px;
+      width: 100%;
+      flex-shrink: 0;
+      background: var(--umm-accent);
+    }
 
     .umm-drw-head {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 10px 11px 8px;
-      border-bottom: 1px solid color-mix(in srgb, var(--umm-fg) 9%, transparent);
+      padding: 9px 10px 8px;
+      background: var(--umm-head-bg);
+      border-bottom: 1px solid var(--umm-divider);
+      cursor: grab;
+      user-select: none;
+    }
+    [data-umm-drawer][data-dragging="1"] .umm-drw-head {
+      cursor: grabbing;
     }
     .umm-drw-title {
       display: inline-flex;
@@ -355,16 +514,19 @@ function activate(api) {
       font-size: 12.5px;
       font-weight: 600;
       min-width: 0;
+      white-space: nowrap;
     }
     .umm-drw-ico {
       display: inline-flex;
       color: var(--umm-accent);
+      flex-shrink: 0;
     }
     .umm-drw-actions {
       margin-left: auto;
       display: inline-flex;
       align-items: center;
-      gap: 3px;
+      gap: 2px;
+      flex-shrink: 0;
     }
     .umm-icon-btn {
       all: unset;
@@ -379,18 +541,30 @@ function activate(api) {
       padding: 0 5px;
       border-radius: 6px;
       font-size: 10.5px;
-      color: var(--umm-fg);
-      opacity: 0.68;
-      transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+      color: var(--umm-muted);
+      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
     }
     .umm-icon-btn:hover {
-      opacity: 1;
+      color: var(--umm-fg);
       background: color-mix(in srgb, var(--umm-fg) 10%, transparent);
     }
     .umm-icon-btn[data-on="1"] {
-      opacity: 1;
-      color: var(--umm-accent);
+      color: var(--umm-accent-text);
       background: var(--umm-accent-soft);
+    }
+    [data-umm-drawer][data-compact="1"] .umm-sort-lbl {
+      display: none;
+    }
+    .umm-swatch-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      background: var(--umm-swatch);
+      box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--umm-fg) 26%, transparent);
+      transition: transform 120ms ease;
+    }
+    .umm-icon-btn:hover .umm-swatch-dot {
+      transform: scale(1.14);
     }
 
     .umm-search-wrap {
@@ -398,11 +572,11 @@ function activate(api) {
       align-items: center;
       gap: 6px;
       padding: 7px 10px;
-      border-bottom: 1px solid color-mix(in srgb, var(--umm-fg) 8%, transparent);
+      border-bottom: 1px solid var(--umm-divider);
     }
     .umm-search-ico {
       display: inline-flex;
-      opacity: 0.52;
+      color: var(--umm-muted);
       flex-shrink: 0;
     }
     .umm-search-input {
@@ -417,8 +591,8 @@ function activate(api) {
       font-family: inherit;
     }
     .umm-search-input::placeholder {
-      color: inherit;
-      opacity: 0.44;
+      color: var(--umm-muted);
+      opacity: 0.78;
     }
     .umm-search-clear {
       all: unset;
@@ -427,21 +601,22 @@ function activate(api) {
       padding: 1px 5px;
       border-radius: 4px;
       font-size: 10px;
-      opacity: 0.6;
+      color: var(--umm-muted);
       background: color-mix(in srgb, var(--umm-fg) 9%, transparent);
     }
-    .umm-search-clear:hover { opacity: 1; }
+    .umm-search-clear:hover { color: var(--umm-fg); }
     .umm-search-clear[hidden] { display: none !important; }
 
     .umm-drw-list {
+      position: relative;
       flex: 1;
       min-height: 0;
       overflow-y: auto;
       overscroll-behavior: contain;
-      padding: 6px;
+      padding: 7px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 5px;
     }
     .umm-card {
       all: unset;
@@ -454,7 +629,8 @@ function activate(api) {
       width: 100%;
       padding: 8px 9px 8px 11px;
       border-radius: 9px;
-      border: 1px solid transparent;
+      background: var(--umm-card-bg);
+      border: 1px solid var(--umm-card-border);
       color: inherit;
       text-align: left;
       transition: background-color 110ms ease, border-color 110ms ease;
@@ -471,12 +647,12 @@ function activate(api) {
       transition: background-color 120ms ease;
     }
     .umm-card:hover {
-      background: color-mix(in srgb, var(--umm-fg) 7%, transparent);
-      border-color: color-mix(in srgb, var(--umm-fg) 10%, transparent);
+      background: var(--umm-card-hover-bg);
+      border-color: color-mix(in srgb, var(--umm-accent) 34%, var(--umm-card-border));
     }
     .umm-card[data-active="1"] {
-      background: color-mix(in srgb, var(--umm-accent) 13%, transparent);
-      border-color: color-mix(in srgb, var(--umm-accent) 34%, transparent);
+      background: var(--umm-active-bg);
+      border-color: var(--umm-active-border);
     }
     .umm-card[data-active="1"]::before {
       background: var(--umm-accent);
@@ -490,7 +666,7 @@ function activate(api) {
     .umm-card-time {
       margin-left: auto;
       font-size: 10px;
-      opacity: 0.6;
+      color: var(--umm-muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-variant-numeric: tabular-nums;
     }
@@ -498,8 +674,8 @@ function activate(api) {
       font-size: 9.5px;
       padding: 0 4px;
       border-radius: 4px;
-      opacity: 0.62;
-      background: color-mix(in srgb, var(--umm-fg) 8%, transparent);
+      color: var(--umm-muted);
+      background: color-mix(in srgb, var(--umm-fg) 9%, transparent);
     }
     .umm-card-text {
       font-size: 12px;
@@ -511,7 +687,7 @@ function activate(api) {
       overflow: hidden;
     }
     .umm-card-text mark {
-      background: color-mix(in srgb, #F59E0B 34%, transparent);
+      background: color-mix(in srgb, #F59E0B 36%, transparent);
       color: inherit;
       padding: 0 2px;
       border-radius: 3px;
@@ -521,7 +697,7 @@ function activate(api) {
       padding: 24px 12px;
       text-align: center;
       font-size: 12px;
-      opacity: 0.56;
+      color: var(--umm-muted);
     }
     .umm-drw-foot {
       display: flex;
@@ -530,29 +706,44 @@ function activate(api) {
       gap: 8px;
       padding: 6px 10px;
       font-size: 10px;
-      opacity: 0.54;
-      border-top: 1px solid color-mix(in srgb, var(--umm-fg) 8%, transparent);
+      color: var(--umm-muted);
+      background: var(--umm-head-bg);
+      border-top: 1px solid var(--umm-divider);
     }
     .umm-drw-foot kbd {
       padding: 0.5px 4px;
       border-radius: 4px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      background: color-mix(in srgb, var(--umm-fg) 9%, transparent);
-      border: 1px solid color-mix(in srgb, var(--umm-fg) 14%, transparent);
+      color: var(--umm-fg);
+      background: color-mix(in srgb, var(--umm-fg) 10%, transparent);
+      border: 1px solid var(--umm-divider);
     }
 
     /* Target user message highlight animation in transcript */
-    [data-umm-highlight="1"] {
+    [data-umm-highlight="amber"] {
       position: relative;
       border-radius: 12px;
-      box-shadow: 0 0 0 2px #6366F1, 0 10px 28px rgba(99, 102, 241, 0.24) !important;
-      background: color-mix(in srgb, #6366F1 10%, transparent) !important;
-      animation: umm-target-glow 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      box-shadow: 0 0 0 2px #F59E0B, 0 10px 28px rgba(245, 158, 11, 0.24) !important;
+      background: color-mix(in srgb, #F59E0B 11%, transparent) !important;
+      animation: umm-target-glow-amber 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
-    @keyframes umm-target-glow {
-      0%   { transform: translateY(3px); box-shadow: 0 0 0 2.5px #6366F1, 0 12px 32px rgba(99, 102, 241, 0.32); }
-      18%  { transform: translateY(0);   box-shadow: 0 0 0 2px #6366F1, 0 8px 22px rgba(99, 102, 241, 0.2); }
-      78%  { transform: translateY(0);   box-shadow: 0 0 0 2px color-mix(in srgb, #6366F1 62%, transparent), 0 4px 12px rgba(99, 102, 241, 0.1); }
+    @keyframes umm-target-glow-amber {
+      0%   { transform: translateY(3px); box-shadow: 0 0 0 2.5px #F59E0B, 0 12px 32px rgba(245, 158, 11, 0.34); }
+      18%  { transform: translateY(0);   box-shadow: 0 0 0 2px #F59E0B, 0 8px 22px rgba(245, 158, 11, 0.22); }
+      78%  { transform: translateY(0);   box-shadow: 0 0 0 2px color-mix(in srgb, #F59E0B 62%, transparent), 0 4px 12px rgba(245, 158, 11, 0.11); }
+      100% { transform: translateY(0);   box-shadow: 0 0 0 0 transparent; }
+    }
+    [data-umm-highlight="indigo"], [data-umm-highlight="1"] {
+      position: relative;
+      border-radius: 12px;
+      box-shadow: 0 0 0 2px #818CF8, 0 10px 28px rgba(129, 140, 248, 0.26) !important;
+      background: color-mix(in srgb, #818CF8 11%, transparent) !important;
+      animation: umm-target-glow-indigo 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes umm-target-glow-indigo {
+      0%   { transform: translateY(3px); box-shadow: 0 0 0 2.5px #818CF8, 0 12px 32px rgba(129, 140, 248, 0.34); }
+      18%  { transform: translateY(0);   box-shadow: 0 0 0 2px #818CF8, 0 8px 22px rgba(129, 140, 248, 0.22); }
+      78%  { transform: translateY(0);   box-shadow: 0 0 0 2px color-mix(in srgb, #818CF8 62%, transparent), 0 4px 12px rgba(129, 140, 248, 0.11); }
       100% { transform: translateY(0);   box-shadow: 0 0 0 0 transparent; }
     }
 
@@ -567,10 +758,10 @@ function activate(api) {
       border-radius: 999px;
       font-size: 12px;
       font-weight: 500;
-      color: #F8FAFC;
-      background: rgba(30, 27, 75, 0.92);
-      border: 1px solid rgba(129, 140, 248, 0.45);
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
+      color: var(--umm-toast-fg);
+      background: var(--umm-toast-bg);
+      border: 1px solid var(--umm-toast-border);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
     }
     [data-umm-toast][hidden] { display: none !important; }
   `);
@@ -1232,6 +1423,34 @@ function activate(api) {
   let sortOrder = (storedSort === "asc" || storedSort === "desc") ? storedSort : DEFAULT_SORT;
   let drawerOpen = pinned || DEFAULT_MODE === "drawer";
 
+  const prevSettingDockSide = api.storage.get("settingDockSide");
+  const storedDockSide = api.storage.get("dockSide");
+  let dockSide = (prevSettingDockSide !== undefined && prevSettingDockSide !== SETTING_DOCK_SIDE)
+    ? SETTING_DOCK_SIDE
+    : ((storedDockSide === "left" || storedDockSide === "right") ? storedDockSide : SETTING_DOCK_SIDE);
+  api.storage.set("settingDockSide", SETTING_DOCK_SIDE);
+  api.storage.set("dockSide", dockSide);
+
+  const prevSettingColorScheme = api.storage.get("settingColorScheme");
+  const storedColorScheme = api.storage.get("colorScheme");
+  let colorScheme = (prevSettingColorScheme !== undefined && prevSettingColorScheme !== SETTING_COLOR_SCHEME)
+    ? SETTING_COLOR_SCHEME
+    : ((storedColorScheme === "amber" || storedColorScheme === "indigo") ? storedColorScheme : SETTING_COLOR_SCHEME);
+  api.storage.set("settingColorScheme", SETTING_COLOR_SCHEME);
+  api.storage.set("colorScheme", colorScheme);
+
+  const storedDrawerTopOffset = api.storage.get("drawerTopOffset");
+  let drawerTopOffset = (typeof storedDrawerTopOffset === "number" && Number.isFinite(storedDrawerTopOffset))
+    ? storedDrawerTopOffset
+    : null;
+  const storedRailTopRatio = api.storage.get("railTopRatio");
+  let railTopRatio = (typeof storedRailTopRatio === "number" && Number.isFinite(storedRailTopRatio))
+    ? Math.max(0.12, Math.min(0.88, storedRailTopRatio))
+    : 0.5;
+  let isDragging = false;
+  let activeDragCleanup = null;
+  let suppressClickUntil = 0;
+
   let curSid = "";
   let ipcPrompts = [];
   let prompts = [];
@@ -1255,11 +1474,23 @@ function activate(api) {
   let jumpLockUntil = 0;
   let lastJumpDebug = null;
   let toastTimer = null;
+  let drawerManualScrollUntil = 0;
+  let lastIsAtBottom = false;
+  let needInitialDrawerSync = true;
+  let drawerSyncRaf = 0;
 
   // ---- Build static overlay DOM (mounted on document.body, React-safe) ----
   const rootEl = document.createElement("div");
   rootEl.setAttribute("data-umm-root", "");
+  rootEl.setAttribute("data-scheme", colorScheme);
+  rootEl.setAttribute("data-dock", dockSide);
   rootEl.hidden = true;
+
+  // 0) Drag snap guide
+  const snapGuideEl = document.createElement("div");
+  snapGuideEl.setAttribute("data-umm-snap-guide", "");
+  snapGuideEl.hidden = true;
+  rootEl.appendChild(snapGuideEl);
 
   // 1) Compact Minimap Rail
   const railEl = document.createElement("div");
@@ -1269,8 +1500,11 @@ function activate(api) {
   const railBadgeBtn = document.createElement("button");
   railBadgeBtn.type = "button";
   railBadgeBtn.className = "umm-rail-badge";
-  railBadgeBtn.title = SHORTCUT_LABEL ? `展开我的消息列表 (${SHORTCUT_LABEL})` : "展开我的消息列表";
-  railBadgeBtn.addEventListener("click", () => toggleDrawer());
+  railBadgeBtn.title = SHORTCUT_LABEL ? `展开我的消息列表 (${SHORTCUT_LABEL}) · 按住可拖动左右停靠` : "展开我的消息列表 · 按住可拖动左右停靠";
+  railBadgeBtn.addEventListener("click", () => {
+    if (Date.now() < suppressClickUntil) return;
+    toggleDrawer();
+  });
   railEl.appendChild(railBadgeBtn);
 
   const stepPrevBtn = document.createElement("button");
@@ -1301,8 +1535,11 @@ function activate(api) {
   pillBtn.type = "button";
   pillBtn.setAttribute("data-umm-pill", "");
   pillBtn.hidden = true;
-  pillBtn.title = SHORTCUT_LABEL ? `展开我的消息列表 (${SHORTCUT_LABEL})` : "展开我的消息列表";
-  pillBtn.addEventListener("click", () => toggleDrawer(true));
+  pillBtn.title = SHORTCUT_LABEL ? `展开我的消息列表 (${SHORTCUT_LABEL}) · 按住可拖动左右停靠` : "展开我的消息列表 · 按住可拖动左右停靠";
+  pillBtn.addEventListener("click", () => {
+    if (Date.now() < suppressClickUntil) return;
+    toggleDrawer(true);
+  });
   rootEl.appendChild(pillBtn);
 
   // 3) Hover preview card
@@ -1315,9 +1552,17 @@ function activate(api) {
   const drawerEl = document.createElement("div");
   drawerEl.setAttribute("data-umm-drawer", "");
   drawerEl.hidden = true;
+  const markDrawerManualScroll = () => { drawerManualScrollUntil = Date.now() + 1800; };
+  drawerEl.addEventListener("wheel", markDrawerManualScroll, { passive: true });
+  drawerEl.addEventListener("touchmove", markDrawerManualScroll, { passive: true });
+
+  const drwAccentBar = document.createElement("div");
+  drwAccentBar.className = "umm-accent-bar";
+  drawerEl.appendChild(drwAccentBar);
 
   const drwHead = document.createElement("div");
   drwHead.className = "umm-drw-head";
+  drwHead.title = "按住可拖动位置并在左右边缘吸附 · 双击恢复默认高度";
 
   const drwTitle = document.createElement("div");
   drwTitle.className = "umm-drw-title";
@@ -1337,6 +1582,28 @@ function activate(api) {
   const drwActions = document.createElement("div");
   drwActions.className = "umm-drw-actions";
 
+  const schemeBtn = document.createElement("button");
+  schemeBtn.type = "button";
+  schemeBtn.className = "umm-icon-btn";
+  schemeBtn.innerHTML = '<span class="umm-swatch-dot"></span>';
+  schemeBtn.addEventListener("click", () => {
+    colorScheme = colorScheme === "amber" ? "indigo" : "amber";
+    api.storage.set("colorScheme", colorScheme);
+    applyThemeAndDockAttrs();
+    updateSchemeBtn();
+  });
+
+  const dockBtn = document.createElement("button");
+  dockBtn.type = "button";
+  dockBtn.className = "umm-icon-btn";
+  dockBtn.addEventListener("click", () => {
+    dockSide = dockSide === "right" ? "left" : "right";
+    api.storage.set("dockSide", dockSide);
+    applyThemeAndDockAttrs();
+    updateDockBtn();
+    applyVisibilityAndPosition();
+  });
+
   const sortBtn = document.createElement("button");
   sortBtn.type = "button";
   sortBtn.className = "umm-icon-btn";
@@ -1346,6 +1613,7 @@ function activate(api) {
     api.storage.set("sortOrder", sortOrder);
     updateSortBtn();
     renderDrawerList();
+    scheduleNavigatorScroll(activeIdx, lastIsAtBottom, true);
   });
 
   const pinBtn = document.createElement("button");
@@ -1366,6 +1634,8 @@ function activate(api) {
   closeBtn.innerHTML = ICONS.close;
   closeBtn.addEventListener("click", () => toggleDrawer(false));
 
+  drwActions.appendChild(schemeBtn);
+  drwActions.appendChild(dockBtn);
   drwActions.appendChild(sortBtn);
   drwActions.appendChild(pinBtn);
   drwActions.appendChild(closeBtn);
@@ -1435,8 +1705,27 @@ function activate(api) {
 
   document.body.appendChild(rootEl);
 
+  function applyThemeAndDockAttrs() {
+    rootEl.setAttribute("data-theme", detectDarkMode() ? "dark" : "light");
+    rootEl.setAttribute("data-scheme", colorScheme);
+    rootEl.setAttribute("data-dock", dockSide);
+  }
+
+  function updateSchemeBtn() {
+    const label = colorScheme === "amber" ? "暖琥珀金" : "提亮冷靛蓝";
+    const nextLabel = colorScheme === "amber" ? "提亮冷靛蓝" : "暖琥珀金";
+    schemeBtn.title = `当前配色：${label}（点击切换为${nextLabel}）`;
+    schemeBtn.setAttribute("aria-label", schemeBtn.title);
+  }
+
+  function updateDockBtn() {
+    dockBtn.innerHTML = dockSide === "right" ? ICONS.dockLeft : ICONS.dockRight;
+    dockBtn.title = dockSide === "right" ? "移至页面左侧停靠" : "移至页面右侧停靠";
+    dockBtn.setAttribute("aria-label", dockBtn.title);
+  }
+
   function updateSortBtn() {
-    sortBtn.innerHTML = `${ICONS.sort}<span>${sortOrder === "asc" ? "正序" : "倒序"}</span>`;
+    sortBtn.innerHTML = `${ICONS.sort}<span class="umm-sort-lbl">${sortOrder === "asc" ? "正序" : "倒序"}</span>`;
     sortBtn.setAttribute("data-on", sortOrder === "desc" ? "1" : "0");
   }
 
@@ -1445,8 +1734,126 @@ function activate(api) {
     pinBtn.title = pinned ? "已固定展开（点击取消固定）" : "固定展开（切换会话保持展开）";
   }
 
+  applyThemeAndDockAttrs();
+  updateSchemeBtn();
+  updateDockBtn();
   updateSortBtn();
   updatePinBtn();
+
+  // ---- Drag to reposition vertically and snap to left/right edge ----
+  function updateSnapGuide(side, rect) {
+    if (!rect) {
+      snapGuideEl.hidden = true;
+      return;
+    }
+    const pad = 16;
+    const h = Math.max(80, Math.round(rect.height) - pad * 2);
+    const top = Math.max(54, Math.round(rect.top) + pad);
+    const left = side === "left"
+      ? Math.max(6, Math.round(rect.left) + 6)
+      : Math.min(window.innerWidth - 12, Math.round(rect.right) - 12);
+    snapGuideEl.style.left = `${left}px`;
+    snapGuideEl.style.top = `${top}px`;
+    snapGuideEl.style.height = `${h}px`;
+    snapGuideEl.hidden = false;
+  }
+
+  function attachEdgeDrag(handleEl, targetEl, kind, ignoreSelector) {
+    handleEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      if (ignoreSelector && e.target.closest?.(ignoreSelector)) return;
+      const region = findTranscriptRegion();
+      if (!region) return;
+      const regRect = region.getBoundingClientRect();
+      const startRect = targetEl.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let moved = false;
+      let currentLeft = startRect.left;
+      let currentTop = startRect.top;
+      let previewSide = dockSide;
+
+      const finish = (commit) => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", onUp, true);
+        window.removeEventListener("pointercancel", onCancel, true);
+        activeDragCleanup = null;
+        if (!moved) return;
+        isDragging = false;
+        targetEl.removeAttribute("data-dragging");
+        snapGuideEl.hidden = true;
+        suppressClickUntil = Date.now() + 260;
+
+        if (commit) {
+          dockSide = previewSide;
+          api.storage.set("dockSide", dockSide);
+          const freshRegion = findTranscriptRegion();
+          const r = freshRegion ? freshRegion.getBoundingClientRect() : regRect;
+          if (kind === "rail") {
+            const centerY = currentTop + startRect.height * 0.5;
+            const ratio = r.height > 40 ? (centerY - r.top) / r.height : 0.5;
+            railTopRatio = Math.max(0.14, Math.min(0.86, Number(ratio.toFixed(3))));
+            api.storage.set("railTopRatio", railTopRatio);
+          } else {
+            const offset = Math.max(8, Math.round(currentTop - r.top));
+            drawerTopOffset = offset;
+            api.storage.set("drawerTopOffset", drawerTopOffset);
+          }
+          applyThemeAndDockAttrs();
+          updateDockBtn();
+        }
+        applyVisibilityAndPosition();
+      };
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        if (!moved) {
+          moved = true;
+          isDragging = true;
+          hidePreview();
+          targetEl.setAttribute("data-dragging", "1");
+          if (kind === "rail") targetEl.style.transform = "none";
+          targetEl.style.right = "";
+        }
+        ev.preventDefault();
+        const freshRegion = findTranscriptRegion();
+        const r = freshRegion ? freshRegion.getBoundingClientRect() : regRect;
+        const minL = Math.max(8, Math.round(r.left) + 8);
+        const maxL = Math.max(minL, Math.round(r.right - startRect.width) - 8);
+        const minT = Math.max(50, Math.round(r.top) + 8);
+        const maxT = Math.max(minT, Math.round(window.innerHeight - Math.min(startRect.height, 140) - 12));
+        currentLeft = Math.max(minL, Math.min(maxL, Math.round(startRect.left + dx)));
+        currentTop = Math.max(minT, Math.min(maxT, Math.round(startRect.top + dy)));
+        targetEl.style.left = `${currentLeft}px`;
+        targetEl.style.top = `${currentTop}px`;
+        const centerX = currentLeft + startRect.width * 0.5;
+        previewSide = centerX < (r.left + r.width * 0.5) ? "left" : "right";
+        updateSnapGuide(previewSide, r);
+      };
+
+      const onUp = () => finish(true);
+      const onCancel = () => finish(false);
+
+      if (activeDragCleanup) activeDragCleanup();
+      activeDragCleanup = () => finish(false);
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", onUp, true);
+      window.addEventListener("pointercancel", onCancel, true);
+    });
+  }
+
+  attachEdgeDrag(drwHead, drawerEl, "drawer", "button, input");
+  attachEdgeDrag(railEl, railEl, "rail", ".umm-tick-btn, .umm-rail-step");
+  attachEdgeDrag(pillBtn, pillBtn, "pill", null);
+
+  drwHead.addEventListener("dblclick", (e) => {
+    if (e.target.closest?.("button, input")) return;
+    drawerTopOffset = null;
+    api.storage.set("drawerTopOffset", null);
+    applyVisibilityAndPosition();
+  });
 
   // ---- Toast & target highlight ----
   function showToast(msg, durationMs = 2200) {
@@ -1497,7 +1904,7 @@ function activate(api) {
       || row.querySelector('[data-testid="user-message"], [data-cds="UserMessage"]')
       || row;
     void target.offsetWidth;
-    target.setAttribute("data-umm-highlight", "1");
+    target.setAttribute("data-umm-highlight", colorScheme);
     activeHighlightEl = target;
     activeHighlightTimer = setTimeout(() => {
       row.style.removeProperty("scroll-margin-top");
@@ -1890,13 +2297,20 @@ function activate(api) {
     const aRect = anchorEl.getBoundingClientRect();
     const rRect = railEl.getBoundingClientRect();
     const pRect = previewEl.getBoundingClientRect();
-    const rightPx = Math.round(window.innerWidth - rRect.left + 10);
     const idealTop = Math.round(aRect.top + aRect.height * 0.5 - pRect.height * 0.5);
     const minTop = lastRegionRect ? Math.max(54, Math.round(lastRegionRect.top) + 10) : 54;
     const maxTop = Math.max(minTop, Math.round(window.innerHeight - pRect.height - 16));
     const clampedTop = Math.max(minTop, Math.min(maxTop, idealTop));
 
-    previewEl.style.right = `${Math.max(16, rightPx)}px`;
+    if (dockSide === "left") {
+      const leftPx = Math.min(window.innerWidth - pRect.width - 16, Math.round(rRect.right + 10));
+      previewEl.style.left = `${Math.max(16, leftPx)}px`;
+      previewEl.style.right = "";
+    } else {
+      const rightPx = Math.round(window.innerWidth - rRect.left + 10);
+      previewEl.style.right = `${Math.max(16, rightPx)}px`;
+      previewEl.style.left = "";
+    }
     previewEl.style.top = `${clampedTop}px`;
   }
 
@@ -1913,28 +2327,77 @@ function activate(api) {
     stepNextBtn.disabled = prompts.length <= 1 || idx >= prompts.length - 1;
   }
 
-  function setActiveIndex(nextIdx, keepTickCentered = false) {
-    if (nextIdx === activeIdx) return;
-    const prev = activeIdx;
-    activeIdx = nextIdx;
+  function scrollChildIntoBox(box, child) {
+    if (!box || !child) return;
+    const viewH = box.clientHeight;
+    if (viewH <= 0 || box.scrollHeight <= viewH + 1) return;
+    const pad = 6;
+    const childTop = child.offsetTop;
+    const childBottom = childTop + child.offsetHeight;
+    const curTop = box.scrollTop;
+    if (childTop < curTop + pad) {
+      box.scrollTop = Math.max(0, childTop - pad);
+    } else if (childBottom > curTop + viewH - pad) {
+      box.scrollTop = Math.max(0, childBottom - viewH + pad);
+    }
+  }
 
-    if (prev >= 0) {
-      ticksEl.querySelector(`.umm-tick-btn[data-idx="${prev}"]`)?.removeAttribute("data-active");
-      drwListEl.querySelector(`.umm-card[data-idx="${prev}"]`)?.removeAttribute("data-active");
-    }
-    if (nextIdx >= 0) {
-      const tick = ticksEl.querySelector(`.umm-tick-btn[data-idx="${nextIdx}"]`);
-      if (tick) {
-        tick.setAttribute("data-active", "1");
-        if (keepTickCentered) tick.scrollIntoView({ block: "nearest" });
-      }
-      const card = drwListEl.querySelector(`.umm-card[data-idx="${nextIdx}"]`);
-      if (card) {
-        card.setAttribute("data-active", "1");
-        if (drawerOpen && keepTickCentered) card.scrollIntoView({ block: "nearest" });
+  function syncNavigatorScroll(idx, atBottom = false, force = false) {
+    if (rootEl.hidden) return;
+
+    if (!railEl.hidden) {
+      if (atBottom && ticksEl.scrollHeight > ticksEl.clientHeight + 1) {
+        ticksEl.scrollTop = Math.max(0, ticksEl.scrollHeight - ticksEl.clientHeight);
+      } else if (idx >= 0) {
+        const tick = ticksEl.querySelector(`.umm-tick-btn[data-idx="${idx}"]`);
+        if (tick) scrollChildIntoBox(ticksEl, tick);
       }
     }
-    updateStepButtons();
+
+    if (drawerOpen && !drawerEl.hidden) {
+      if (!force && (Date.now() < drawerManualScrollUntil || filterQuery.trim())) return;
+      if (atBottom && !filterQuery.trim()) {
+        if (sortOrder === "asc") {
+          drwListEl.scrollTop = Math.max(0, drwListEl.scrollHeight - drwListEl.clientHeight);
+        } else {
+          drwListEl.scrollTop = 0;
+        }
+        return;
+      }
+      if (idx >= 0) {
+        const card = drwListEl.querySelector(`.umm-card[data-idx="${idx}"]`);
+        if (card) scrollChildIntoBox(drwListEl, card);
+      }
+    }
+  }
+
+  function scheduleNavigatorScroll(idx, atBottom = false, force = false) {
+    syncNavigatorScroll(idx, atBottom, force);
+    if (drawerSyncRaf) cancelAnimationFrame(drawerSyncRaf);
+    drawerSyncRaf = requestAnimationFrame(() => {
+      drawerSyncRaf = 0;
+      syncNavigatorScroll(activeIdx >= 0 ? activeIdx : idx, atBottom, force);
+    });
+  }
+
+  function setActiveIndex(nextIdx, keepTickCentered = false, atBottom = false) {
+    if (nextIdx !== activeIdx) {
+      const prev = activeIdx;
+      activeIdx = nextIdx;
+
+      if (prev >= 0) {
+        ticksEl.querySelector(`.umm-tick-btn[data-idx="${prev}"]`)?.removeAttribute("data-active");
+        drwListEl.querySelector(`.umm-card[data-idx="${prev}"]`)?.removeAttribute("data-active");
+      }
+      if (nextIdx >= 0) {
+        ticksEl.querySelector(`.umm-tick-btn[data-idx="${nextIdx}"]`)?.setAttribute("data-active", "1");
+        drwListEl.querySelector(`.umm-card[data-idx="${nextIdx}"]`)?.setAttribute("data-active", "1");
+      }
+      updateStepButtons();
+    }
+    if (keepTickCentered) {
+      syncNavigatorScroll(nextIdx, atBottom, false);
+    }
   }
 
   function refreshDomFlags() {
@@ -1971,7 +2434,7 @@ function activate(api) {
   function renderRail() {
     const count = prompts.length;
     railBadgeBtn.textContent = String(count);
-    pillBtn.innerHTML = `${ICONS.list}<span>我的消息</span><span class="umm-pill-cnt">${count}</span>`;
+    pillBtn.innerHTML = `<span class="umm-pill-ico">${ICONS.list}</span><span>我的消息</span><span class="umm-pill-cnt">${count}</span>`;
 
     ticksEl.innerHTML = "";
     const frag = document.createDocumentFragment();
@@ -2061,6 +2524,7 @@ function activate(api) {
   }
 
   function applyVisibilityAndPosition() {
+    if (isDragging) return;
     const sid = currentSessionId();
     const region = findTranscriptRegion();
     const shouldShow = Boolean(
@@ -2070,7 +2534,7 @@ function activate(api) {
       && prompts.length >= MIN_MESSAGES
     );
 
-    rootEl.setAttribute("data-theme", detectDarkMode() ? "dark" : "light");
+    applyThemeAndDockAttrs();
 
     if (!shouldShow) {
       rootEl.hidden = true;
@@ -2083,6 +2547,16 @@ function activate(api) {
     const rect = region.getBoundingClientRect();
     lastRegionRect = rect;
     const rightPx = Math.max(12, Math.round(window.innerWidth - rect.right) + 12);
+    const leftPx = Math.max(12, Math.round(rect.left) + 12);
+    const applyEdgeX = (el) => {
+      if (dockSide === "left") {
+        el.style.left = `${leftPx}px`;
+        el.style.right = "";
+      } else {
+        el.style.right = `${rightPx}px`;
+        el.style.left = "";
+      }
+    };
 
     // Watch region resize so opening/closing right-side Files/Diff/Terminal panes shifts smoothly.
     if (observedRegion !== region) {
@@ -2099,9 +2573,21 @@ function activate(api) {
       pillBtn.hidden = true;
       hidePreview();
       drawerEl.hidden = false;
-      const topPx = Math.max(54, Math.round(rect.top) + 14);
-      const maxH = Math.min(600, Math.max(220, Math.round(rect.height) - 28));
-      drawerEl.style.right = `${rightPx}px`;
+      const preferredW = dockSide === "left" && rect.width < 1080
+        ? (rect.width < 900 ? 236 : 260)
+        : 296;
+      const drawerW = Math.min(preferredW, Math.max(216, Math.round(rect.width * 0.44)));
+      drawerEl.style.width = `${drawerW}px`;
+      drawerEl.setAttribute("data-compact", drawerW < 268 ? "1" : "0");
+
+      const defaultTop = Math.max(54, Math.round(rect.top) + 14);
+      const maxTop = Math.max(defaultTop, Math.round(window.innerHeight - 230));
+      const topPx = drawerTopOffset !== null
+        ? Math.max(54, Math.min(maxTop, Math.round(rect.top) + drawerTopOffset))
+        : defaultTop;
+      const availH = Math.max(210, Math.round(Math.min(rect.bottom, window.innerHeight) - topPx - 14));
+      const maxH = Math.min(600, availH);
+      applyEdgeX(drawerEl);
       drawerEl.style.top = `${topPx}px`;
       drawerEl.style.maxHeight = `${maxH}px`;
     } else if (DEFAULT_MODE === "pill") {
@@ -2109,15 +2595,22 @@ function activate(api) {
       railEl.hidden = true;
       hidePreview();
       pillBtn.hidden = false;
-      pillBtn.style.right = `${rightPx}px`;
-      pillBtn.style.top = `${Math.max(56, Math.round(rect.top) + 14)}px`;
+      const defaultTop = Math.max(56, Math.round(rect.top) + 14);
+      const pillTop = drawerTopOffset !== null
+        ? Math.max(56, Math.min(Math.round(window.innerHeight - 48), Math.round(rect.top) + drawerTopOffset))
+        : defaultTop;
+      applyEdgeX(pillBtn);
+      pillBtn.style.top = `${pillTop}px`;
     } else {
       drawerEl.hidden = true;
       pillBtn.hidden = true;
       railEl.hidden = false;
-      const centerTop = Math.round(rect.top + rect.height * 0.5);
+      const rawCenter = Math.round(rect.top + rect.height * railTopRatio);
+      const minCenter = Math.round(rect.top + Math.min(110, rect.height * 0.3));
+      const maxCenter = Math.max(minCenter, Math.round(rect.bottom - Math.min(110, rect.height * 0.3)));
+      const centerTop = Math.max(minCenter, Math.min(maxCenter, rawCenter));
       const maxRailH = Math.max(160, Math.min(Math.round(window.innerHeight * 0.62), Math.round(rect.height) - 90));
-      railEl.style.right = `${rightPx}px`;
+      applyEdgeX(railEl);
       railEl.style.top = `${centerTop}px`;
       railEl.style.transform = "translateY(-50%)";
       railEl.style.maxHeight = `${maxRailH}px`;
@@ -2132,20 +2625,32 @@ function activate(api) {
     if (drawerOpen) {
       renderDrawerList();
       applyVisibilityAndPosition();
-      requestAnimationFrame(() => {
-        const activeCard = drwListEl.querySelector('.umm-card[data-active="1"]');
-        if (activeCard) activeCard.scrollIntoView({ block: "nearest" });
-      });
+      syncActiveFromScroll(true);
+      scheduleNavigatorScroll(activeIdx, lastIsAtBottom, true);
     } else {
       applyVisibilityAndPosition();
     }
   }
 
+  function isScrollerAtBottom(scroller, fiberApi) {
+    if (!scroller) return false;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (maxScroll <= 4) return true;
+    if (maxScroll - scroller.scrollTop <= 36) return true;
+    try {
+      if (fiberApi?.handle?.isPinned?.()) return true;
+    } catch {
+      // Ignore
+    }
+    return false;
+  }
+
   // ---- Active viewport sync on transcript scroll ----
-  function syncActiveFromScroll() {
+  function syncActiveFromScroll(forceNavSync = false) {
     scrollRaf = 0;
     if (!prompts.length || rootEl.hidden) return;
-    const scroller = boundScroller && boundScroller.isConnected ? boundScroller : findScrollableContainer();
+    const fiberApi = findTranscriptFiberApi();
+    const scroller = boundScroller && boundScroller.isConnected ? boundScroller : findScrollableContainer(fiberApi);
     if (!scroller) return;
     const sRect = scroller.getBoundingClientRect();
     const anchorY = sRect.top + Math.min(180, sRect.height * 0.28);
@@ -2180,22 +2685,46 @@ function activate(api) {
     refreshDomFlags();
 
     if (Date.now() < jumpLockUntil) return;
-    const chosen = bestIdx !== -1 ? bestIdx : (firstVisibleIdx !== -1 ? firstVisibleIdx : (activeIdx >= 0 ? activeIdx : prompts.length - 1));
-    setActiveIndex(chosen, false);
+
+    const atBottom = isScrollerAtBottom(scroller, fiberApi);
+    lastIsAtBottom = atBottom;
+    const atTop = scroller.scrollTop <= 12 && firstVisibleIdx === 0;
+    const chosen = atBottom
+      ? prompts.length - 1
+      : (atTop ? 0 : (bestIdx !== -1 ? bestIdx : (firstVisibleIdx !== -1 ? firstVisibleIdx : (activeIdx >= 0 ? activeIdx : prompts.length - 1))));
+
+    setActiveIndex(chosen, false, atBottom);
+    const shouldForce = forceNavSync === true || needInitialDrawerSync;
+    if (shouldForce) {
+      needInitialDrawerSync = false;
+      scheduleNavigatorScroll(chosen, atBottom, true);
+    } else {
+      syncNavigatorScroll(chosen, atBottom, false);
+    }
   }
 
   function onTranscriptScroll() {
     if (scrollRaf) return;
-    scrollRaf = requestAnimationFrame(syncActiveFromScroll);
+    scrollRaf = requestAnimationFrame(() => syncActiveFromScroll(false));
+  }
+
+  function onScrollerUserInput() {
+    drawerManualScrollUntil = 0;
   }
 
   function bindScrollerIfNeeded() {
     const scroller = findScrollableContainer();
     if (scroller === boundScroller) return;
-    if (boundScroller) boundScroller.removeEventListener("scroll", onTranscriptScroll);
+    if (boundScroller) {
+      boundScroller.removeEventListener("scroll", onTranscriptScroll);
+      boundScroller.removeEventListener("wheel", onScrollerUserInput);
+      boundScroller.removeEventListener("pointerdown", onScrollerUserInput);
+    }
     boundScroller = scroller;
     if (boundScroller) {
       boundScroller.addEventListener("scroll", onTranscriptScroll, { passive: true });
+      boundScroller.addEventListener("wheel", onScrollerUserInput, { passive: true });
+      boundScroller.addEventListener("pointerdown", onScrollerUserInput, { passive: true });
     }
   }
 
@@ -2212,13 +2741,15 @@ function activate(api) {
     if (activeIdx >= prompts.length) activeIdx = prompts.length - 1;
 
     const structSig = computePromptStructSig(prompts);
+    let countChanged = false;
     if (structSig !== lastPromptStructSig) {
       lastPromptStructSig = structSig;
+      countChanged = prompts.length !== prevCount;
       renderRail();
       if (drawerOpen) {
         const prevScroll = drwListEl.scrollTop;
         renderDrawerList();
-        if (prevCount === prompts.length) drwListEl.scrollTop = prevScroll;
+        if (!countChanged) drwListEl.scrollTop = prevScroll;
       }
     } else {
       refreshDomFlags();
@@ -2226,7 +2757,7 @@ function activate(api) {
 
     applyVisibilityAndPosition();
     bindScrollerIfNeeded();
-    syncActiveFromScroll();
+    syncActiveFromScroll(countChanged || needInitialDrawerSync);
   }
 
   async function loadSessionPrompts(sid) {
@@ -2283,6 +2814,8 @@ function activate(api) {
       lastDomSig = "";
       lastPromptStructSig = "";
       jumpLockUntil = 0;
+      lastIsAtBottom = false;
+      needInitialDrawerSync = true;
       filterQuery = "";
       searchInput.value = "";
       searchClearBtn.hidden = true;
@@ -2401,6 +2934,7 @@ function activate(api) {
     const reg = findTranscriptRegion();
     const r = reg?.getBoundingClientRect();
     const railR = railEl.getBoundingClientRect();
+    const drawerR = drawerEl.getBoundingClientRect();
     const fiberApi = findTranscriptFiberApi();
     const scroller = findScrollableContainer(fiberApi);
     const fiberUserRows = Array.isArray(fiberApi.rows)
@@ -2411,6 +2945,10 @@ function activate(api) {
       version: api.version,
       sessionId: curSid,
       defaultMode: DEFAULT_MODE,
+      dockSide,
+      colorScheme,
+      drawerTopOffset,
+      railTopRatio,
       drawerOpen,
       pinned,
       sortOrder,
@@ -2430,9 +2968,16 @@ function activate(api) {
         scrollTop: Math.round(scroller.scrollTop),
         scrollHeight: Math.round(scroller.scrollHeight),
         clientHeight: Math.round(scroller.clientHeight),
+        isAtBottom: isScrollerAtBottom(scroller, fiberApi),
       } : null,
+      drawerScroll: {
+        scrollTop: Math.round(drwListEl.scrollTop),
+        scrollHeight: Math.round(drwListEl.scrollHeight),
+        clientHeight: Math.round(drwListEl.clientHeight),
+      },
       lastJumpDebug,
       regionRect: r ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) } : null,
+      drawerRect: !drawerEl.hidden ? { x: Math.round(drawerR.x), y: Math.round(drawerR.y), w: Math.round(drawerR.width), h: Math.round(drawerR.height), right: Math.round(drawerR.right) } : null,
       railRect: !railEl.hidden ? { x: Math.round(railR.x), y: Math.round(railR.y), w: Math.round(railR.width), h: Math.round(railR.height), right: Math.round(railR.right) } : null,
       samplePrompts: prompts.slice(-5).map((p) => ({
         index: p.index,
@@ -2446,12 +2991,18 @@ function activate(api) {
 
   api.onCleanup(() => {
     fetchSeq += 1;
+    if (activeDragCleanup) activeDragCleanup();
     if (activeLocateCancel) activeLocateCancel();
     if (ipcRefreshTimer) clearTimeout(ipcRefreshTimer);
     if (toastTimer) clearTimeout(toastTimer);
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
+    if (drawerSyncRaf) cancelAnimationFrame(drawerSyncRaf);
     clearHighlight();
-    if (boundScroller) boundScroller.removeEventListener("scroll", onTranscriptScroll);
+    if (boundScroller) {
+      boundScroller.removeEventListener("scroll", onTranscriptScroll);
+      boundScroller.removeEventListener("wheel", onScrollerUserInput);
+      boundScroller.removeEventListener("pointerdown", onScrollerUserInput);
+    }
     if (regionObserver) regionObserver.disconnect();
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("keyup", onKeyUp, true);

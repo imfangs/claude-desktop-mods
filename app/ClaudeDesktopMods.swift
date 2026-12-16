@@ -177,13 +177,46 @@ enum Automation {
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
 
-    /// Shrinks the window as far as it goes, into the bottom-right corner of the main screen and
-    /// nearly all off it. DevTools saves its bounds when it closes, so it opens there next time.
+    static func clickMenuItem(path: [String], of pid: pid_t) -> Bool {
+        guard !path.isEmpty else { return false }
+        let axApp = AXUIElementCreateApplication(pid)
+        var mbValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXMenuBarAttribute as CFString, &mbValue) == .success,
+              let menuBar = mbValue else { return false }
+        var container = menuBar as! AXUIElement
+        var target: AXUIElement?
+        for (index, title) in path.enumerated() {
+            var childrenRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(container, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+                  let children = childrenRef as? [AXUIElement] else { return false }
+            guard let item = children.first(where: { string($0, kAXTitleAttribute) == title }) else { return false }
+            if index == path.count - 1 {
+                target = item
+            } else {
+                var subRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(item, kAXChildrenAttribute as CFString, &subRef) == .success,
+                      let submenus = subRef as? [AXUIElement],
+                      let submenu = submenus.first else { return false }
+                container = submenu
+            }
+        }
+        guard let target else { return false }
+        var enabledRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(target, kAXEnabledAttribute as CFString, &enabledRef)
+        if (enabledRef as? Bool) == false { return false }
+        return AXUIElementPerformAction(target, kAXPressAction as CFString) == .success
+    }
+
+    /// Keeps a usable WebView viewport (400x240) so DevTools Console's CodeMirror never drops
+    /// paste events, while tucking the window off the right edge of the main screen (4 px visible).
     static func tuckAway(_ window: AXUIElement) {
         guard let screen = NSScreen.screens.first?.frame else { return }
-        var size = CGSize(width: 1, height: 1)
+        var size = CGSize(width: 400, height: 240)
         // Accessibility positions start at the top-left of the main screen.
-        var origin = CGPoint(x: screen.maxX - 4, y: screen.height - 4)
+        var origin = CGPoint(x: screen.maxX - 4, y: max(40, screen.height - 260))
+        if let value = AXValueCreate(.cgPoint, &origin) {
+            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+        }
         if let value = AXValueCreate(.cgSize, &size) {
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
         }
@@ -214,6 +247,7 @@ enum Key {
     static let p: CGKeyCode = 35
     static let enter: CGKeyCode = 36
     static let delete: CGKeyCode = 51
+    static let escape: CGKeyCode = 53
 }
 
 private struct PasteboardSnapshot {
@@ -394,7 +428,9 @@ final class Model: ObservableObject {
     @Published var appUpdate: String?
     /// Whether this app ran the mods in the Claude that's open: live settings need them running,
     /// from a snippet whose runtime takes them.
-    @Published private var ranMods = false
+    @Published private var ranMods = false {
+        didSet { if ranMods { needsApplyOnActivate = false } }
+    }
     @Published private var snippetTakesLiveSettings = false
     /// Versions hot-reloaded into the running Claude (overrides Preferences' older snippet versions).
     @Published private var hotLoadedVersions: [String: String]?
@@ -404,6 +440,9 @@ final class Model: ObservableObject {
     private var selfXssCleared = false
     /// When true, silently persist the latest bundle into Preferences once Claude terminates.
     @Published var needsPersistOnQuit = false
+    /// Set when auto-apply fails during a background/stealth relaunch or locked screen, so mods
+    /// automatically retry the moment the user activates Claude.
+    private var needsApplyOnActivate = false
     /// Keeps Claude's pages visible to Accessibility while the launch watches its page.
     private var keepWebPagesShown = false
     /// Set while mods wait for Claude's page, at launch or after a reload.
@@ -465,6 +504,13 @@ final class Model: ObservableObject {
             guard app?.bundleIdentifier == claudeBundleID else { return }
             Task { @MainActor in await self?.handleClaudeQuit() }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == claudeBundleID else { return }
+            Task { @MainActor in await self?.applyIfPendingOnActivate() }
+        }
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("local.claude-desktop-mods.hot-reload"), object: nil, queue: .main
         ) { [weak self] note in
@@ -494,6 +540,7 @@ final class Model: ObservableObject {
         selfXssCleared = false
         hotLoadedVersions = nil
         ranMods = false
+        needsApplyOnActivate = false
         guard needsPersistOnQuit else { return }
         // Give Electron a moment to finish flushing its own Preferences file before writing.
         try? await Task.sleep(for: .milliseconds(700))
@@ -720,6 +767,11 @@ final class Model: ObservableObject {
             if Automation.isInConsole(of: pid) {
                 return (true, "alreadyInConsole(attempt=\(attempt))")
             }
+            if attempt > 1 && Automation.isInCommandMenu(of: pid) {
+                Automation.press(Key.escape, [], to: pid)
+                try? await Task.sleep(for: .milliseconds(120))
+                guard Automation.isFocused(devTools, of: pid) else { continue }
+            }
             Automation.press(Key.p, [.maskCommand, .maskShift], to: pid)
             let menuReady = await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(40)) {
                 Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
@@ -739,6 +791,24 @@ final class Model: ObservableObject {
         return (false, "consoleTimeout(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)))")
     }
 
+    /// Reclaims focus back to `devTools` Console when Claude's own main window steals focus
+    /// (for example right after a DevTools Console `copy(...)` call), while never pulling
+    /// focus back if the user switched to a different application.
+    private func ensureDevToolsConsoleFocus(pid: pid_t, devTools: AXUIElement) async -> Bool {
+        if Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) {
+            return true
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return false
+        }
+        Automation.focusWindow(devTools)
+        let ready = await waitUntil(timeout: .milliseconds(500), interval: .milliseconds(30)) {
+            Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid)
+        }
+        if ready { return true }
+        return await focusDevToolsConsole(pid: pid, devTools: devTools).ok
+    }
+
     /// Rebuilds the latest runtime + enabled mods bundle from disk and injects it directly into
     /// the running Claude Desktop window without restarting Claude or interrupting active sessions.
     func hotReloadMods() async {
@@ -756,7 +826,7 @@ final class Model: ObservableObject {
         let enabledMods = installed.filter(isOn)
         var bundleText: String?
         var assetsText: String?
-        let needPrimeAssets = !hotAssetsPrimed && !(snippetInstalled && ranMods) && !enabledMods.isEmpty
+        let needPrimeAssets = !hotAssetsPrimed && !enabledMods.isEmpty
         if !enabledMods.isEmpty {
             // When assets are already primed and multiple mods are enabled, upgrade via small
             // O(1) payloads (10 KB runtime + one mod at a time, <=50 KB each) so CodeMirror paste
@@ -804,32 +874,46 @@ final class Model: ObservableObject {
             let pb = NSPasteboard.general
 
             func runSnippet(_ js: String, pasteDelayMs: Int = 240, expectPrefix: String? = nil, waitTimeoutMs: Int = 4000) async -> String? {
-                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return nil }
-                pb.clearContents()
-                pb.setString(js, forType: .string)
-                Automation.press(Key.v, .maskCommand, to: pid)
-                try? await Task.sleep(for: .milliseconds(pasteDelayMs))
-                guard Automation.isFocused(devTools, of: pid) else { return nil }
-                if expectPrefix != nil {
-                    pb.clearContents()
-                    pb.setString(sentinel, forType: .string)
-                }
-                Automation.press(Key.enter, to: pid)
-                if let prefix = expectPrefix {
-                    var result: String?
-                    _ = await waitUntil(timeout: .milliseconds(waitTimeoutMs), interval: .milliseconds(30)) {
-                        guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix(prefix) else { return false }
-                        result = cur
-                        return true
+                for attempt in 1...2 {
+                    guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
+                    if attempt > 1 {
+                        Automation.press(Key.a, .maskCommand, to: pid)
+                        try? await Task.sleep(for: .milliseconds(40))
+                        Automation.press(Key.delete, [], to: pid)
+                        try? await Task.sleep(for: .milliseconds(60))
+                        guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
                     }
-                    return result
+                    pb.clearContents()
+                    pb.setString(js, forType: .string)
+                    Automation.press(Key.v, .maskCommand, to: pid)
+                    try? await Task.sleep(for: .milliseconds(pasteDelayMs))
+                    if !Automation.isFocused(devTools, of: pid) {
+                        guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
+                    }
+                    guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { continue }
+                    if expectPrefix != nil {
+                        pb.clearContents()
+                        pb.setString(sentinel, forType: .string)
+                    }
+                    Automation.press(Key.enter, to: pid)
+                    if let prefix = expectPrefix {
+                        var result: String?
+                        _ = await waitUntil(timeout: .milliseconds(waitTimeoutMs), interval: .milliseconds(30)) {
+                            guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix(prefix) else { return false }
+                            result = cur
+                            return true
+                        }
+                        if result != nil { return result }
+                        continue
+                    }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    return nil
                 }
-                try? await Task.sleep(for: .milliseconds(80))
                 return nil
             }
 
             func unlockSelfXss() async {
-                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return }
+                guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return }
                 pb.clearContents()
                 pb.setString("void 0", forType: .string)
                 Automation.press(Key.v, .maskCommand, to: pid)
@@ -861,19 +945,13 @@ final class Model: ObservableObject {
                 // Step 1 (only if window.__cdmAssets isn't already populated in the live page):
                 // prime large JSON assets via lock-step Base64 chunks + JSON.parse (zero eval).
                 if let assetsJson = assetsText {
-                    var cacheProbe = await runSnippet("copy(window.__cdmAssets&&Object.keys(window.__cdmAssets).length?\"cached\":\"need\")", pasteDelayMs: 220, expectPrefix: "c")
+                    let probeExpr = "copy(window.__cdmAssets&&Object.values(window.__cdmAssets).some(m=>m&&Object.keys(m).length)?\"cdm:cached\":\"cdm:need\")"
+                    var cacheProbe = await runSnippet(probeExpr, pasteDelayMs: 220, expectPrefix: "cdm:", waitTimeoutMs: 2500)
                     if cacheProbe == nil {
-                        // Either returned "need" or Self-XSS guard is active; check specifically for "need" vs nil
-                        let curPb = pb.string(forType: .string) ?? ""
-                        if curPb == "need" {
-                            cacheProbe = "need"
-                        } else {
-                            await unlockSelfXss()
-                            cacheProbe = await runSnippet("copy(window.__cdmAssets&&Object.keys(window.__cdmAssets).length?\"cached\":\"need\")", pasteDelayMs: 240, expectPrefix: "cached", waitTimeoutMs: 1200)
-                                ?? ((pb.string(forType: .string) == "need") ? "need" : nil)
-                        }
+                        await unlockSelfXss()
+                        cacheProbe = await runSnippet(probeExpr, pasteDelayMs: 240, expectPrefix: "cdm:", waitTimeoutMs: 2500)
                     }
-                    if cacheProbe == "cached" {
+                    if cacheProbe == "cdm:cached" {
                         stepLog += " -> assetsReused"
                     } else {
                         let b64 = Data(assetsJson.utf8).base64EncodedString()
@@ -891,12 +969,12 @@ final class Model: ObservableObject {
                             initAck = await runSnippet("copy((window.__cdmB64=[],clear(),\"c0\"))", pasteDelayMs: 260, expectPrefix: "c0")
                         }
                         guard initAck != nil else {
-                            stepLog += " -> initFailed(pb=\(pb.string(forType: .string)?.prefix(24) ?? "nil"))"
+                            stepLog += " -> initFailed(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)), pb=\(pb.string(forType: .string)?.prefix(24) ?? "nil"))"
                             return false
                         }
                         for (i, chunk) in chunks.enumerated() {
                             let want = "c\(i + 1)"
-                            let got = await runSnippet("copy((window.__cdmB64.push(\"\(chunk)\"),clear(),\"\(want)\"))", pasteDelayMs: 320, expectPrefix: want, waitTimeoutMs: 6000)
+                            let got = await runSnippet("copy((window.__cdmB64[\(i)]=\"\(chunk)\",clear(),\"\(want)\"))", pasteDelayMs: 320, expectPrefix: want, waitTimeoutMs: 6000)
                             guard got != nil else {
                                 stepLog += " -> assetChunkFailed(\(i + 1)/\(chunks.count))"
                                 return false
@@ -989,10 +1067,10 @@ final class Model: ObservableObject {
             : "Hot-reloaded in Claude (\(kb) KB, no restart)."
     }
 
-    /// Re-initializes runtime v2 (~10 KB) and loads each enabled mod individually (~10-50 KB each)
-    /// so full hot reload scales to dozens of mods without giant monolithic Console pastes.
+    /// Re-initializes runtime v2 (~20 KB) and loads each enabled mod individually (~12-130 KB each)
+    /// inside a single DevTools session so full hot reload stays fast without giant monolithic pastes.
     private func hotReloadIncrementalAll(_ enabledMods: [ModInfo]) async -> Bool {
-        busy = "Bundling runtime…"
+        busy = "Bundling runtime & mods…"
         let rtBuild = await runScript("install.py", arguments: ["--hot-runtime"])
         let rtURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-runtime.js")
         guard rtBuild == "Done.",
@@ -1001,55 +1079,85 @@ final class Model: ObservableObject {
             return false
         }
 
+        var modPayloads: [(mod: ModInfo, code: String)] = []
+        var totalBytes = rtCode.utf8.count
+        for mod in enabledMods {
+            let buildOutput = await runScript("install.py", arguments: ["--hot-mod", mod.id])
+            let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-mod-\(mod.id).js")
+            guard buildOutput == "Done.",
+                  let code = try? String(contentsOf: bundleURL, encoding: .utf8),
+                  !code.isEmpty else {
+                return false
+            }
+            totalBytes += code.utf8.count
+            modPayloads.append((mod, code))
+        }
+
         let pasteSnapshot = PasteboardSnapshot.capture()
+        defer { pasteSnapshot.restore() }
+
         var rtOk = false
-        let sentinel = "__CDM_RT_SENTINEL__"
-        let rtSent = await inDevTools("Loading runtime v2…") { pid, devTools in
+        var loaded: [String] = []
+        let sentinel = "__CDM_INC_SENTINEL__"
+
+        let sent = await inDevTools("Hot-reloading mods…") { pid, devTools in
             let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
             guard console.ok else { return false }
+
             let pb = NSPasteboard.general
-            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
-            let wrapped = "copy(JSON.stringify((() => { try {\n\(rtCode)\nreturn { ok: true, rv: window.__cdm?.runtimeVersion ?? 0 }; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
-            pb.clearContents()
-            pb.setString(wrapped, forType: .string)
-            Automation.press(Key.v, .maskCommand, to: pid)
-            try? await Task.sleep(for: .milliseconds(260))
-            guard Automation.isFocused(devTools, of: pid) else { return false }
-            pb.clearContents()
-            pb.setString(sentinel, forType: .string)
-            Automation.press(Key.enter, to: pid)
-            var ack: String?
-            _ = await waitUntil(timeout: .milliseconds(4000), interval: .milliseconds(30)) {
-                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
-                ack = cur
-                return true
+            func pasteAndAck(_ js: String, pasteDelayMs: Int, timeoutMs: Int) async -> String? {
+                guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
+                pb.clearContents()
+                pb.setString(js, forType: .string)
+                Automation.press(Key.v, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(pasteDelayMs))
+                if !Automation.isFocused(devTools, of: pid) {
+                    guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
+                }
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return nil }
+                pb.clearContents()
+                pb.setString(sentinel, forType: .string)
+                Automation.press(Key.enter, to: pid)
+                var ack: String?
+                _ = await waitUntil(timeout: .milliseconds(timeoutMs), interval: .milliseconds(30)) {
+                    guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
+                    ack = cur
+                    return true
+                }
+                return ack
             }
-            if let ack, ack.contains("\"ok\":true") {
-                rtOk = true
-                return true
+
+            try? await Task.sleep(for: .milliseconds(120))
+            let rtWrapped = "copy(JSON.stringify((() => { try {\n\(rtCode)\nclear();\nreturn { ok: true, rv: window.__cdm?.runtimeVersion ?? 0 }; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
+            guard let rtAck = await pasteAndAck(rtWrapped, pasteDelayMs: 260, timeoutMs: 4000),
+                  rtAck.contains("\"ok\":true") else {
+                return false
             }
-            return false
+            rtOk = true
+
+            for item in modPayloads {
+                let delayMs = item.code.utf8.count > 80_000 ? 420 : (item.code.utf8.count > 35_000 ? 320 : 220)
+                let wrapped = "copy(JSON.stringify((() => { try { const r = \(item.code); clear(); return r; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
+                var ack = await pasteAndAck(wrapped, pasteDelayMs: delayMs, timeoutMs: 4500)
+                if ack == nil || !(ack?.contains("\"ok\":true") ?? false) {
+                    try? await Task.sleep(for: .milliseconds(160))
+                    ack = await pasteAndAck(wrapped, pasteDelayMs: delayMs + 100, timeoutMs: 4500)
+                }
+                if let ack, ack.contains("\"ok\":true") {
+                    loaded.append("\(item.mod.id)@\(item.mod.version)")
+                }
+            }
+            return loaded.count == modPayloads.count
         }
-        pasteSnapshot.restore()
-        guard rtSent, rtOk else {
+
+        Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
+        guard sent, rtOk else {
             log("Incremental runtime reload failed; falling back to monolithic bundle.")
             return false
         }
-
-        var loaded: [String] = []
-        var totalBytes = rtCode.utf8.count
-        for mod in enabledMods {
-            try? await Task.sleep(for: .milliseconds(420))
-            var ok = await injectSingleModPayload(mod.id, recordTotal: &totalBytes)
-            if !ok {
-                try? await Task.sleep(for: .milliseconds(500))
-                ok = await injectSingleModPayload(mod.id, recordTotal: &totalBytes)
-            }
-            if ok { loaded.append("\(mod.id)@\(mod.version)") }
-        }
         guard loaded.count == enabledMods.count else {
-            log("Hot reload failed: incremental loaded \(loaded.count)/\(enabledMods.count) mods")
-            return true
+            log("Incremental reload loaded \(loaded.count)/\(enabledMods.count) mods; falling back to monolithic bundle.")
+            return false
         }
         selfXssCleared = true
         hotAssetsPrimed = true
@@ -1064,49 +1172,6 @@ final class Model: ObservableObject {
         log("Hot-reloaded mods (incremental, \(kb) KB): \(loaded.joined(separator: ", "))")
         message = "Hot-reloaded \(loaded.count) mods (incremental, no restart)."
         return true
-    }
-
-    private func injectSingleModPayload(_ modId: String, recordTotal: inout Int) async -> Bool {
-        let buildOutput = await runScript("install.py", arguments: ["--hot-mod", modId])
-        let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-mod-\(modId).js")
-        guard buildOutput == "Done.",
-              let code = try? String(contentsOf: bundleURL, encoding: .utf8),
-              !code.isEmpty else {
-            return false
-        }
-        recordTotal += code.utf8.count
-        let pasteSnapshot = PasteboardSnapshot.capture()
-        var modOk = false
-        let sentinel = "__CDM_MOD_SENTINEL__"
-        let sent = await inDevTools("Loading \(modId)…") { pid, devTools in
-            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
-            guard console.ok else { return false }
-            let pb = NSPasteboard.general
-            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
-            let wrapped = "copy(JSON.stringify((() => { try { return \(code); } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
-            pb.clearContents()
-            pb.setString(wrapped, forType: .string)
-            Automation.press(Key.v, .maskCommand, to: pid)
-            let delayMs = code.utf8.count > 35_000 ? 360 : 260
-            try? await Task.sleep(for: .milliseconds(delayMs))
-            guard Automation.isFocused(devTools, of: pid) else { return false }
-            pb.clearContents()
-            pb.setString(sentinel, forType: .string)
-            Automation.press(Key.enter, to: pid)
-            var ack: String?
-            _ = await waitUntil(timeout: .milliseconds(4500), interval: .milliseconds(30)) {
-                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
-                ack = cur
-                return true
-            }
-            if let ack, ack.contains("\"ok\":true") {
-                modOk = true
-                return true
-            }
-            return false
-        }
-        pasteSnapshot.restore()
-        return sent && modOk
     }
 
     /// Incrementally hot-reloads a single mod (O(1) payload, ~10-60 KB) via runtime v2's
@@ -1148,13 +1213,16 @@ final class Model: ObservableObject {
             guard console.ok else { return false }
 
             let pb = NSPasteboard.general
-            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
+            guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return false }
             let wrapped = "copy(JSON.stringify((() => { try { return \(code); } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
             pb.clearContents()
             pb.setString(wrapped, forType: .string)
             Automation.press(Key.v, .maskCommand, to: pid)
             try? await Task.sleep(for: .milliseconds(260))
-            guard Automation.isFocused(devTools, of: pid) else { return false }
+            if !Automation.isFocused(devTools, of: pid) {
+                guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return false }
+            }
+            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
             pb.clearContents()
             pb.setString(sentinel, forType: .string)
             Automation.press(Key.enter, to: pid)
@@ -1276,8 +1344,9 @@ final class Model: ObservableObject {
             runtimeVersion: window.__cdm?.runtimeVersion ?? 1,
             faulted: window.__cdm?.faulted ?? {},
             mods: window.__cdm?.mods ?? null,
-            hasAssetsCache: Boolean(window.__cdmAssets && Object.keys(window.__cdmAssets).length),
+            hasAssetsCache: Boolean(window.__cdmAssets && Object.values(window.__cdmAssets).some(m => m && Object.keys(m).length)),
             colorTabBlocks: document.querySelectorAll('[data-ct-section]').length,
+            colorTabs: window.__cdmColorTabsDebug?.() ?? null,
             summaryMounted: Boolean(summary),
             summaryHidden: summary ? summary.hidden : null,
             summaryParentClass: summary?.parentElement?.className?.slice?.(0, 80) || null,
@@ -1287,6 +1356,7 @@ final class Model: ObservableObject {
             topicBoard,
             recentSessions: window.__cdmRecentDebug?.() ?? null,
             tabZhCn: window.__cdmTabZhDebug?.() ?? null,
+            perfStats: window.__cdm?.stats?.() ?? null,
             pills,
             styledRowCount: styledRows.length,
             styledRows,
@@ -1347,6 +1417,7 @@ final class Model: ObservableObject {
         pasteSnapshot.restore()
         if let prevFront, prevFront.bundleIdentifier != Bundle.main.bundleIdentifier {
             prevFront.activate()
+            Automation.bringToFront(prevFront.processIdentifier)
         }
 
         if sent, let json = captured {
@@ -1638,21 +1709,37 @@ final class Model: ObservableObject {
             Automation.showWebPages(false, of: pid)
         }
         // Claude's page loads a few seconds after its window: run before, and the mods would go
-        // to Claude's own frame instead.
+        // to Claude's own frame instead. Re-assert AXManualAccessibility periodically because
+        // Electron drops the flag when set before mainView finishes initializing.
         var page: AXUIElement?
+        var pagePolls = 0
         let pageFound = await waitUntil(timeout: .seconds(30), interval: .milliseconds(300)) {
+            if pagePolls % 3 == 0 { Automation.showWebPages(true, of: pid) }
+            pagePolls += 1
             page = claudePage(of: pid)
             return page != nil
         }
         log(pageFound ? "Page: \(address(of: page))" : "No claude.ai page after 30 s")
         try? await Task.sleep(for: pageLoadDelay)
         busy = nil
+        let prevFront = NSWorkspace.shared.frontmostApplication
         // Should Claude replace its page soon after launch, the mods would go with it: watch a
         // while, and run them again on a new page.
         for run in 1...3 {
             page = claudePage(of: pid)
             await applyMods()
             log("Ran mods: \(message ?? "no message")")
+            if !ranMods {
+                needsApplyOnActivate = true
+                log("Will retry mods automatically when Claude is activated")
+                break
+            }
+            if run == 1, let prevFront,
+               prevFront.bundleIdentifier != claudeBundleID,
+               prevFront.bundleIdentifier != Bundle.main.bundleIdentifier {
+                prevFront.activate()
+                Automation.bringToFront(prevFront.processIdentifier)
+            }
             var newPage: AXUIElement?
             let replaced = await waitUntil(timeout: .seconds(20), interval: .milliseconds(500)) {
                 newPage = claudePage(of: pid)
@@ -1665,6 +1752,19 @@ final class Model: ObservableObject {
         }
     }
 
+    private func applyIfPendingOnActivate() async {
+        guard needsApplyOnActivate, !ranMods, !waitingForPage, busy == nil, autoApply, enabled, Automation.isAllowed
+        else { return }
+        needsApplyOnActivate = false
+        log("Claude activated with pending mods; retrying auto-apply")
+        try? await Task.sleep(for: .milliseconds(350))
+        await applyMods()
+        log("Retry on activate: \(message ?? "no message")")
+        if !ranMods {
+            needsApplyOnActivate = true
+        }
+    }
+
     private func applyAfterReload() async {
         guard claudeLoadedPage(), !waitingForPage, busy == nil, autoApply, enabled, Automation.isAllowed,
               let pid = claude?.processIdentifier
@@ -1673,14 +1773,29 @@ final class Model: ObservableObject {
         waitingForPage = true
         defer { waitingForPage = false }
         Automation.showWebPages(true, of: pid)
-        guard await waitUntil(timeout: .seconds(30), interval: .milliseconds(300), { claudePage(of: pid) != nil }) else {
+        var pagePolls = 0
+        guard await waitUntil(timeout: .seconds(30), interval: .milliseconds(300), {
+            if pagePolls % 3 == 0 { Automation.showWebPages(true, of: pid) }
+            pagePolls += 1
+            return claudePage(of: pid) != nil
+        }) else {
             Automation.showWebPages(false, of: pid)
             log("No claude.ai page after 30 s, in \(Automation.windows(of: pid).count) window(s). Restarting this app may help.")
+            needsApplyOnActivate = true
             return
         }
         try? await Task.sleep(for: pageLoadDelay)
+        let prevFront = NSWorkspace.shared.frontmostApplication
         await applyMods()
         log("Ran mods: \(message ?? "no message")")
+        if !ranMods {
+            needsApplyOnActivate = true
+        } else if let prevFront,
+                  prevFront.bundleIdentifier != claudeBundleID,
+                  prevFront.bundleIdentifier != Bundle.main.bundleIdentifier {
+            prevFront.activate()
+            Automation.bringToFront(prevFront.processIdentifier)
+        }
     }
 
     /// Whether Claude's log noted a claude.ai page load since the last look.
@@ -1713,17 +1828,30 @@ final class Model: ObservableObject {
 
     func applyMods() async {
         ranMods = await inDevTools("Running mods…") { pid, devTools in
-            Automation.press(Key.p, .maskCommand, to: pid)
-            // Types into Claude only while the cursor is in DevTools, never in a chat.
-            guard await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30), {
-                Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
-            }) else { return false }
-            Automation.type("!cdm", to: pid)
-            try? await Task.sleep(for: .milliseconds(150))
-            Automation.press(Key.enter, to: pid)
-            return true
+            for attempt in 1...2 {
+                if attempt > 1 || !Automation.isFocused(devTools, of: pid) {
+                    Automation.focusWindow(devTools)
+                    try? await Task.sleep(for: .milliseconds(150))
+                }
+                guard Automation.isFocused(devTools, of: pid) else { continue }
+                Automation.press(Key.p, .maskCommand, to: pid)
+                // Types into Claude only while the cursor is in DevTools, never in a chat.
+                let inMenu = await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30)) {
+                    Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
+                }
+                guard inMenu else { continue }
+                Automation.type("!cdm", to: pid)
+                try? await Task.sleep(for: .milliseconds(150))
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid) else { continue }
+                Automation.press(Key.enter, to: pid)
+                return true
+            }
+            return false
         }
-        if ranMods { message = "Mods running." }
+        if ranMods {
+            hotAssetsPrimed = true
+            message = "Mods running."
+        }
     }
 
     /// Opens Claude's DevTools tucked off-screen, runs `steps` in it, then closes it.
@@ -1741,35 +1869,98 @@ final class Model: ObservableObject {
         message = nil
         defer { busy = nil }
 
-        claude.activate()
-        _ = await waitUntil(timeout: .seconds(2), interval: .milliseconds(30)) {
-            NSWorkspace.shared.frontmostApplication == claude
+        if NSWorkspace.shared.frontmostApplication != claude {
+            claude.activate()
+            Automation.bringToFront(pid)
+            _ = await waitUntil(timeout: .seconds(2), interval: .milliseconds(30)) {
+                NSWorkspace.shared.frontmostApplication == claude
+            }
         }
 
         Automation.showWebPages(true, of: pid)
         defer { if !keepWebPagesShown { Automation.showWebPages(false, of: pid) } }
         // ⌥⌘I would close a DevTools left open, by the user or by a run that failed.
-        for window in Automation.windows(of: pid) where Automation.isDevTools(window) { Automation.close(window) }
-        let known = Automation.windows(of: pid)
-        // ⌥⌘I opens DevTools for the page that has the cursor. Claude's window holds two: its
-        // own frame, where the cursor is in a Code session, and claude.ai (or app://localhost), where mods run.
-        if let page = known.lazy.compactMap({ Automation.webPage(in: $0) { isClaudePage($0) } }).first {
-            AXUIElementSetAttributeValue(page, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        }
-        Automation.press(Key.i, [.maskCommand, .maskAlternate], to: pid)
-        var found: AXUIElement?
-        // Right after Claude starts, its first DevTools can take a while.
-        _ = await waitUntil(timeout: .seconds(20), interval: .milliseconds(50)) {
-            found = Automation.windows(of: pid).first { window in
-                !known.contains { CFEqual($0, window) } && Automation.isDevTools(window)
+        let existingDT = Automation.windows(of: pid).filter(Automation.isDevTools)
+        if !existingDT.isEmpty {
+            for window in existingDT { Automation.close(window) }
+            _ = await waitUntil(timeout: .seconds(2), interval: .milliseconds(50)) {
+                Automation.windows(of: pid).allSatisfy { !Automation.isDevTools($0) }
             }
-            return found != nil
+        }
+        let known = Automation.windows(of: pid)
+        // Focus Claude's main window before querying AXWebArea so Electron has an active
+        // BrowserWindow even after a background stealth-relaunch.
+        if let mainWin = known.first(where: { !Automation.isDevTools($0) }) {
+            Automation.focusWindow(mainWin)
+        }
+        var claudePageEl: AXUIElement?
+        _ = await waitUntil(timeout: .milliseconds(600), interval: .milliseconds(50)) {
+            claudePageEl = Automation.windows(of: pid).lazy.compactMap {
+                Automation.webPage(in: $0) { isClaudePage($0) }
+            }.first
+            return claudePageEl != nil
+        }
+
+        func focusClaudePageAndToggleDevTools(useMenuFallback: Bool) async {
+            if NSWorkspace.shared.frontmostApplication != claude {
+                claude.activate()
+                Automation.bringToFront(pid)
+                _ = await waitUntil(timeout: .milliseconds(600), interval: .milliseconds(30)) {
+                    NSWorkspace.shared.frontmostApplication == claude
+                }
+            }
+            let currentWindows = Automation.windows(of: pid)
+            if let mainWin = currentWindows.first(where: { !Automation.isDevTools($0) }) {
+                Automation.focusWindow(mainWin)
+            }
+            if let page = claudePageEl ?? currentWindows.lazy.compactMap({ Automation.webPage(in: $0) { isClaudePage($0) } }).first {
+                AXUIElementSetAttributeValue(page, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+            if useMenuFallback && Automation.clickMenuItem(path: ["Developer", "Show Dev Tools"], of: pid) {
+                return
+            }
+            Automation.press(Key.i, [.maskCommand, .maskAlternate], to: pid)
+        }
+
+        func waitForNewDevTools(timeout: Duration) async -> AXUIElement? {
+            var opened: AXUIElement?
+            _ = await waitUntil(timeout: timeout, interval: .milliseconds(50)) {
+                opened = Automation.windows(of: pid).first { window in
+                    !known.contains { CFEqual($0, window) } && Automation.isDevTools(window)
+                }
+                return opened != nil
+            }
+            return opened
+        }
+
+        await focusClaudePageAndToggleDevTools(useMenuFallback: false)
+        var found = await waitForNewDevTools(timeout: .seconds(3))
+        if found == nil {
+            Automation.showWebPages(true, of: pid)
+            await focusClaudePageAndToggleDevTools(useMenuFallback: true)
+            found = await waitForNewDevTools(timeout: .seconds(6))
+        }
+        if found == nil {
+            await focusClaudePageAndToggleDevTools(useMenuFallback: false)
+            found = await waitForNewDevTools(timeout: .seconds(6))
         }
         guard let devTools = found else {
-            message = "DevTools didn't open. Are mods turned on?"
+            let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil"
+            log("inDevTools failed: frontmost=\(frontID), windows=\(Automation.windowTitles(of: pid)), pageFound=\(claudePageEl != nil), devMode=\(developerMode)")
+            message = developerMode
+                ? "DevTools didn't open (Claude window wasn't focused). Bring Claude to front and retry."
+                : "DevTools didn't open. Are mods turned on?"
             return false
         }
         Automation.tuckAway(devTools)
+        if NSWorkspace.shared.frontmostApplication != claude {
+            claude.activate()
+            Automation.bringToFront(pid)
+            _ = await waitUntil(timeout: .milliseconds(500), interval: .milliseconds(30)) {
+                NSWorkspace.shared.frontmostApplication == claude
+            }
+        }
         Automation.focusWindow(devTools)
         try? await Task.sleep(for: .milliseconds(80))
 
@@ -3284,17 +3475,33 @@ private struct ColorTabsPreview: View {
     let mod: ModInfo
     let isDark: Bool
 
+    private func strSetting(_ key: String, fallback: String) -> String {
+        guard let spec = mod.settings.first(where: { $0.key == key }) else { return fallback }
+        let v = model.value(mod, spec) as? String ?? ""
+        return v.isEmpty ? fallback : v
+    }
+
+    private func boolSetting(_ key: String, fallback: Bool) -> Bool {
+        guard let spec = mod.settings.first(where: { $0.key == key }) else { return fallback }
+        return model.value(mod, spec) as? Bool ?? fallback
+    }
+
     var body: some View {
-        let animation: String = {
-            guard let spec = mod.settings.first(where: { $0.key == "runningAnimation" }) else { return "orbit" }
-            return model.value(mod, spec) as? String ?? "orbit"
-        }()
-        let accent = Color(hex: "#3DBE7A")
+        let animation = strSetting("runningAnimation", fallback: "orbit")
+        let recentsOn = boolSetting("recentsBlock", fallback: true)
+        let recentsHex = strSetting("recentsColor", fallback: "#6CC49B")
+        let recentsSoft = strSetting("recentsStyle", fallback: "soft") != "standard"
+        let projectHex = strSetting("defaultProjectColor", fallback: "#9AA3AE")
+
+        let accent = Color(hex: projectHex)
+        let recentsAccent = Color(hex: recentsHex)
         let surface = isDark ? Color(hex: "#191918") : Color(hex: "#F4F3EE")
         let surfaceBorder = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
         let baseText = isDark ? Color(hex: "#E6E4DD") : Color(hex: "#262522")
         let titleColor = baseText.blended(with: accent, fraction: 0.65)
         let softText = baseText.blended(with: accent, fraction: 0.25)
+        let recentsTitleColor = baseText.blended(with: recentsAccent, fraction: 0.65)
+        let recentsSoftText = baseText.blended(with: recentsAccent, fraction: 0.25)
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
@@ -3302,95 +3509,143 @@ private struct ColorTabsPreview: View {
             let radius: CGFloat = 12
             let bgAlpha = animation == "breathe" ? (0.11 + 0.13 * wave) : 0.11
 
-            ZStack {
-                RoundedRectangle(cornerRadius: radius)
-                    .fill(accent.opacity(bgAlpha))
-
-                if animation == "shimmer" {
-                    GeometryReader { geo in
-                        let sweep = fmod(t / 2.2, 1.0)
-                        let bandW = max(geo.size.width * 0.45, 50)
-                        let x = -bandW + (geo.size.width + bandW * 2) * sweep
-                        LinearGradient(colors: [.clear, accent.opacity(0.24), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: bandW)
-                            .offset(x: x)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: radius))
-                }
-
-                if animation == "bar" {
-                    GeometryReader { geo in
-                        let sweep = fmod(t / 1.6, 1.0)
-                        let barW = geo.size.width * 0.40
-                        let x = -barW + (geo.size.width + barW) * sweep
-                        LinearGradient(colors: [.clear, accent, .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: barW, height: 2)
-                            .position(x: x + barW / 2, y: geo.size.height - 1)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: radius))
-                }
-
-                if animation == "sparks" {
-                    SparksOverlay(color: accent, time: t, count: 16, radius: radius)
-                }
-
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(
-                        accent.opacity(animation == "pulse" ? (0.20 + 0.60 * wave) : 0.18),
-                        lineWidth: animation == "pulse" ? 1.5 : 1
-                    )
-
-                if animation == "orbit" {
-                    OrbitOverlay(color: accent, radius: radius, phase: t / 3.0, dashFraction: 0.22, lineWidth: 1.5)
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(accent.opacity(0.26))
-                                .frame(width: 22, height: 22)
-                            Image(systemName: "leaf.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(titleColor)
-                            if animation == "spinner" {
-                                OrbitOverlay(color: accent, radius: 7, phase: t / 1.1, dashFraction: 0.35, lineWidth: 1.5)
-                                    .frame(width: 26, height: 26)
+            VStack(alignment: .leading, spacing: 6) {
+                if recentsOn {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(recentsAccent.opacity(recentsSoft ? 0.20 : 0.26))
+                                    .frame(width: 22, height: 22)
+                                Image(systemName: "clock")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(recentsTitleColor)
                             }
-                            if animation == "dot" {
-                                Circle()
-                                    .fill(accent)
-                                    .frame(width: 6, height: 6)
-                                    .shadow(color: accent.opacity(0.7 * (1 - wave)), radius: CGFloat(4 * wave))
-                                    .offset(x: 10, y: -10)
+                            Text("Recents · 最近")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(recentsTitleColor)
+                            Spacer()
+                            HStack(spacing: 4) {
+                                Circle().fill(recentsAccent).frame(width: 7, height: 7)
+                                Text("配色")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(recentsTitleColor)
                             }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(recentsAccent.opacity(0.18), in: Capsule())
                         }
-                        Text("my-project")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(titleColor)
-                        Spacer()
-                        Text(animation)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(softText.opacity(0.7))
+                        HStack(spacing: 6) {
+                            Circle().fill(recentsSoftText.opacity(0.35)).frame(width: 5, height: 5)
+                            Text("最近的未分组对话")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(recentsSoftText.opacity(0.85))
+                        }
+                        .padding(.leading, 6)
                     }
-                    HStack(spacing: 6) {
-                        Circle().fill(accent).frame(width: 5, height: 5).opacity(0.4 + 0.6 * wave)
-                        Text("正在运行的示例会话")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(softText)
-                    }
-                    .padding(.leading, 6)
-                    HStack(spacing: 6) {
-                        Circle().fill(softText.opacity(0.3)).frame(width: 5, height: 5)
-                        Text("空闲的示例会话")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(softText.opacity(0.75))
-                    }
-                    .padding(.leading, 6)
+                    .padding(9)
+                    .background(recentsAccent.opacity(recentsSoft ? 0.07 : 0.11), in: RoundedRectangle(cornerRadius: radius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius)
+                            .strokeBorder(recentsAccent.opacity(recentsSoft ? 0.18 : 0.14), lineWidth: 1)
+                    )
                 }
-                .padding(10)
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius)
+                        .fill(accent.opacity(bgAlpha))
+
+                    if animation == "shimmer" {
+                        GeometryReader { geo in
+                            let sweep = fmod(t / 2.2, 1.0)
+                            let bandW = max(geo.size.width * 0.45, 50)
+                            let x = -bandW + (geo.size.width + bandW * 2) * sweep
+                            LinearGradient(colors: [.clear, accent.opacity(0.24), .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: bandW)
+                                .offset(x: x)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: radius))
+                    }
+
+                    if animation == "bar" {
+                        GeometryReader { geo in
+                            let sweep = fmod(t / 1.6, 1.0)
+                            let barW = geo.size.width * 0.40
+                            let x = -barW + (geo.size.width + barW) * sweep
+                            LinearGradient(colors: [.clear, accent, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: barW, height: 2)
+                                .position(x: x + barW / 2, y: geo.size.height - 1)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: radius))
+                    }
+
+                    if animation == "sparks" {
+                        SparksOverlay(color: accent, time: t, count: 16, radius: radius)
+                    }
+
+                    RoundedRectangle(cornerRadius: radius)
+                        .strokeBorder(
+                            accent.opacity(animation == "pulse" ? (0.20 + 0.60 * wave) : 0.18),
+                            lineWidth: animation == "pulse" ? 1.5 : 1
+                        )
+
+                    if animation == "orbit" {
+                        OrbitOverlay(color: accent, radius: radius, phase: t / 3.0, dashFraction: 0.22, lineWidth: 1.5)
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(accent.opacity(0.26))
+                                    .frame(width: 22, height: 22)
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(titleColor)
+                                if animation == "spinner" {
+                                    OrbitOverlay(color: accent, radius: 7, phase: t / 1.1, dashFraction: 0.35, lineWidth: 1.5)
+                                        .frame(width: 26, height: 26)
+                                }
+                                if animation == "dot" {
+                                    Circle()
+                                        .fill(accent)
+                                        .frame(width: 6, height: 6)
+                                        .shadow(color: accent.opacity(0.7 * (1 - wave)), radius: CGFloat(4 * wave))
+                                        .offset(x: 10, y: -10)
+                                }
+                            }
+                            Text("my-project")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(titleColor)
+                            Spacer()
+                            Text(animation)
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(softText.opacity(0.7))
+                        }
+                        HStack(spacing: 6) {
+                            Circle().fill(accent).frame(width: 5, height: 5).opacity(0.4 + 0.6 * wave)
+                            Text("正在运行的示例会话")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(softText)
+                        }
+                        .padding(.leading, 6)
+                        HStack(spacing: 6) {
+                            Circle().fill(softText.opacity(0.3)).frame(width: 5, height: 5)
+                            Text("空闲的示例会话")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(softText.opacity(0.75))
+                        }
+                        .padding(.leading, 6)
+                    }
+                    .padding(10)
+                }
+                .shadow(color: accent.opacity(animation == "pulse" ? 0.30 * wave : 0), radius: CGFloat(10 * wave))
+
+                Text("提示：在 Claude 侧边栏点击工作区图标或悬停标题「配色」，可单独或批量配置所有工作区颜色。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(baseText.opacity(0.55))
+                    .padding(.horizontal, 2)
             }
-            .shadow(color: accent.opacity(animation == "pulse" ? 0.30 * wave : 0), radius: CGFloat(10 * wave))
             .padding(8)
             .background(surface, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(surfaceBorder))

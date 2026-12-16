@@ -12,7 +12,30 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(HERE)
+
+
+def resolve_repo():
+    """Prefer CDM_REPO override, or resolve the main repo root when building from a git worktree."""
+    override = os.environ.get("CDM_REPO")
+    if override:
+        return os.path.abspath(override)
+    default_repo = os.path.dirname(HERE)
+    git_entry = os.path.join(default_repo, ".git")
+    if os.path.isfile(git_entry):
+        res = subprocess.run(
+            ["git", "-C", default_repo, "rev-parse", "--git-common-dir"],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode == 0:
+            common = res.stdout.strip()
+            if common:
+                common_abs = os.path.abspath(os.path.join(default_repo, common))
+                if os.path.basename(common_abs) == ".git":
+                    return os.path.dirname(common_abs)
+    return default_repo
+
+
+REPO = resolve_repo()
 APP = os.path.expanduser("~/Applications/Claude Desktop Mods.app")
 EXECUTABLE = "ClaudeDesktopMods"
 BUNDLE_ID = "local.claude-desktop-mods"

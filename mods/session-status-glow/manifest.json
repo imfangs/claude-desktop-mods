@@ -1,8 +1,8 @@
 {
   "id": "session-status-glow",
   "name": "Session Status Glow",
-  "version": "1.3.12",
-  "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread → running → background) landing on your latest query with float highlight, sticky summary bar with hover session/project popover, timers, and animations.",
+  "version": "1.4.2",
+  "description": "Color-codes sidebar sessions by status (including background commands), adds priority inbox shortcut (failed → waiting → unread → running → background) landing on your latest query with float highlight, sticky summary bar with hover session/project popover, timers, last-active time tags, unread-read history logging, and animations.",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },
   "main": "main.js",
@@ -156,6 +156,13 @@
       "type": "toggle",
       "label": "Show elapsed timer",
       "description": "Shows a subtle duration badge (e.g. 3m, 18m) on running, background and waiting sessions.",
+      "default": true
+    },
+    {
+      "key": "showLastActive",
+      "type": "toggle",
+      "label": "Show last active time on sidebar rows",
+      "description": "Displays a subtle compact last-active time (e.g. 5m, 2h, 3d) on idle/unread rows. Cached & throttled for near-zero CPU overhead; auto-hides on hover.",
       "default": true
     },
     {

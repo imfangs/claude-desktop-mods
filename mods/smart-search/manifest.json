@@ -1,0 +1,128 @@
+{
+  "id": "smart-search",
+  "name": "增强搜索 (Smart Search)",
+  "version": "1.2.4",
+  "description": "Enhanced search & cross-session message history timeline for Claude Code: real backend time-window filtering (1d / 2d / 3d / 7d / 30d / All) with incremental cross-window caching, clean user-message-only search, full Scheduled Tasks (定时任务) transcript & report search, reverse-chronological Message History timeline with project filters & copy, and one-click jump & highlight.",
+  "author": "hangvlog",
+  "icon": { "symbol": "magnifyingglass.circle.fill", "color": "#0EA5E9" },
+  "main": "main.js",
+  "touches": ["sidebar", "main"],
+  "settings": [
+    {
+      "key": "defaultView",
+      "type": "choice",
+      "label": "Default panel view",
+      "description": "Which tab opens by default when pressing ⌘K or the Smart Search shortcut.",
+      "options": [
+        { "value": "search", "label": "增强搜索 (Search)" },
+        { "value": "timeline", "label": "消息历史时间线 (Message History)" }
+      ],
+      "default": "search"
+    },
+    {
+      "key": "defaultScope",
+      "type": "choice",
+      "label": "Default search scope",
+      "description": "Which messages are searched by default when opening Smart Search.",
+      "options": [
+        { "value": "user-only", "label": "仅用户消息（过滤 AI 回复与工具噪音）" },
+        { "value": "all", "label": "全部消息（用户 + AI 回复）" },
+        { "value": "title-only", "label": "仅标题与项目（瞬时）" }
+      ],
+      "default": "user-only"
+    },
+    {
+      "key": "defaultTimeRange",
+      "type": "choice",
+      "label": "Default time window",
+      "description": "Pushes sinceMs directly to Claude's search backend to skip older session files.",
+      "options": [
+        { "value": "1d", "label": "近 1 天 (24h)" },
+        { "value": "2d", "label": "近 2 天 (48h)" },
+        { "value": "3d", "label": "近 3 天 (Last 3 days)" },
+        { "value": "7d", "label": "近 7 天 (Last 7 days)" },
+        { "value": "30d", "label": "近 30 天 (Last 30 days)" },
+        { "value": "all", "label": "全部历史 (All)" }
+      ],
+      "default": "3d"
+    },
+    {
+      "key": "rememberFilters",
+      "type": "toggle",
+      "label": "Remember last used filters",
+      "description": "Persist the scope, time window and archive toggle changed inside the modal across opens.",
+      "default": true
+    },
+    {
+      "key": "defaultScheduledMode",
+      "type": "choice",
+      "label": "Scheduled task sessions",
+      "description": "Whether to include Claude scheduled-task (定时任务) run sessions in search and message history.",
+      "options": [
+        { "value": "include", "label": "含定时任务（普通对话 + 定时任务）" },
+        { "value": "exclude", "label": "不含定时任务（仅普通对话）" },
+        { "value": "only", "label": "仅定时任务（只看定时任务会话）" }
+      ],
+      "default": "include"
+    },
+    {
+      "key": "includeArchived",
+      "type": "toggle",
+      "label": "Include archived sessions by default",
+      "description": "Also search archived Claude Code sessions when enabled.",
+      "default": false
+    },
+    {
+      "key": "toggleShortcut",
+      "type": "shortcut",
+      "label": "Open Smart Search shortcut",
+      "description": "Dedicated shortcut to open or close Smart Search.",
+      "default": "Alt+KeyK"
+    },
+    {
+      "key": "timelineShortcut",
+      "type": "shortcut",
+      "label": "Open Message History shortcut",
+      "description": "Direct shortcut to open the cross-session My Message History timeline.",
+      "default": "Alt+KeyH"
+    },
+    {
+      "key": "overrideCmdK",
+      "type": "toggle",
+      "label": "Take over native ⌘K shortcut",
+      "description": "Open Smart Search when pressing ⌘K (and ⇧⌘K when native search is hidden).",
+      "default": true
+    },
+    {
+      "key": "hideNativeSearch",
+      "type": "toggle",
+      "label": "Hide & disable native default search",
+      "description": "Hides Claude's built-in sidebar Search button(s) and the native ⌘K button, and disables ⇧⌘K / '>' passthrough to the default search.",
+      "default": true
+    },
+    {
+      "key": "showSidebarEntry",
+      "type": "toggle",
+      "label": "Show sidebar entry button",
+      "description": "Adds a compact Smart Search button at the top of the sidebar.",
+      "default": true
+    },
+    {
+      "key": "jumpToMatchedMessage",
+      "type": "toggle",
+      "label": "Jump & highlight matched user message",
+      "description": "Automatically scrolls to and highlights the exact matched user prompt after opening a session.",
+      "default": true
+    },
+    {
+      "key": "maxResults",
+      "type": "number",
+      "label": "Max results shown",
+      "description": "Maximum number of matched sessions displayed in the list.",
+      "min": 10,
+      "max": 100,
+      "default": 40
+    }
+  ],
+  "testedOn": "Claude 19.9903.1"
+}

@@ -19,6 +19,23 @@ function activate(api) {
     { id: "all", label: "全部" },
   ];
 
+  const READ_TIME_RANGES = [
+    { id: "15m", label: "15m", ms: 15 * 60_000 },
+    { id: "30m", label: "30m", ms: 30 * 60_000 },
+    { id: "1h", label: "1h", ms: 60 * 60_000 },
+    { id: "3h", label: "3h", ms: 3 * 60 * 60_000 },
+    { id: "today", label: "今天", ms: 0 },
+    { id: "slot", label: "时段", ms: 0 },
+  ];
+
+  const READ_VIA_LABELS = {
+    pill: "顶部未读胶囊",
+    triage: "快捷跳转",
+    popover: "悬停列表",
+    recent: "最近对话",
+    click: "侧边栏点击",
+  };
+
   const SSG_PALETTES = {
     traffic: {
       failed: "#EF4444",
@@ -155,6 +172,7 @@ function activate(api) {
     const ringPct = isLight ? (cl.ringLight ?? cl.ring) : cl.ring;
     const shadowPct = isLight ? (cl.shadowLight ?? cl.shadow) : cl.shadow;
     el.style.setProperty("--rs-cur-accent", c);
+    el.style.setProperty("--rs-unread-color", STATUS_COLORS.unread || "#22C55E");
     el.style.setProperty("--rs-cur-bg", `color-mix(in srgb, ${c} ${bgPct}%, transparent)`);
     el.style.setProperty("--rs-cur-bg-hover", `color-mix(in srgb, ${c} ${hoverPct}%, transparent)`);
     el.style.setProperty(
@@ -275,7 +293,59 @@ function activate(api) {
     : {};
   let cacheDirty = false;
   const prevStateByKey = new Map();
+  const recentUnreadAt = new Map();
   const localStateSince = new Map();
+
+  // ---- Shared Unread-Read History Log (cdm:unread-read-log) ----
+  const UNREAD_LOG_STORAGE_KEY = "cdm:unread-read-log";
+  const UNREAD_LOG_TTL_MS = 7 * 86400_000;
+  const UNREAD_LOG_MAX = 300;
+  const UNREAD_LOG_DEDUP_MS = 8000;
+
+  function loadUnreadReadLog(now = Date.now()) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(UNREAD_LOG_STORAGE_KEY) || "null");
+      const list = Array.isArray(raw?.events) ? raw.events : (Array.isArray(raw) ? raw : []);
+      const cutoff = now - UNREAD_LOG_TTL_MS;
+      return list.filter((e) =>
+        e && typeof e.key === "string" && e.key && typeof e.readAt === "number" && e.readAt >= cutoff
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  function recordUnreadReadLocal({ key, via = "recent", title = "", project = "", projectColor = "", activityTs = 0 }) {
+    if (!key) return null;
+    const now = Date.now();
+    const events = loadUnreadReadLog(now);
+    const recent = events.find((e) => e.key === key && now - e.readAt <= UNREAD_LOG_DEDUP_MS);
+    if (recent) {
+      if (recent.via === "click" && via && via !== "click") {
+        recent.via = via;
+        try { localStorage.setItem(UNREAD_LOG_STORAGE_KEY, JSON.stringify({ v: 1, events })); } catch { /* ignore */ }
+      }
+      return recent;
+    }
+    const entry = {
+      key,
+      readAt: now,
+      via,
+      title: String(title || "").slice(0, 120),
+      project: String(project || "").slice(0, 60),
+      projectColor: String(projectColor || ""),
+      activityTs: typeof activityTs === "number" && Number.isFinite(activityTs) ? activityTs : 0,
+    };
+    events.unshift(entry);
+    const trimmed = events.slice(0, UNREAD_LOG_MAX);
+    try {
+      localStorage.setItem(UNREAD_LOG_STORAGE_KEY, JSON.stringify({ v: 1, events: trimmed }));
+    } catch {
+      // ignore storage quota errors
+    }
+    window.dispatchEvent(new CustomEvent("cdm:unread-read-logged", { detail: entry }));
+    return entry;
+  }
 
   function readSsgStateSince() {
     try {
@@ -496,12 +566,18 @@ function activate(api) {
       padding: 2px; border-radius: 8px;
       background: color-mix(in srgb, currentColor 6%, transparent);
     }
+    .rs-range-bar[data-cols="6"] {
+      grid-template-columns: repeat(6, 1fr); gap: 2px;
+    }
     .rs-range-btn {
       all: unset; box-sizing: border-box; cursor: pointer;
       padding: 3px 4px; border-radius: 6px; text-align: center;
       font-size: 10.5px; font-weight: 500;
-      color: inherit; opacity: 0.7;
+      color: inherit; opacity: 0.7; white-space: nowrap;
       transition: background-color 120ms ease, opacity 120ms ease, color 120ms ease;
+    }
+    .rs-range-bar[data-cols="6"] .rs-range-btn {
+      font-size: 10px; padding: 3px 2px;
     }
     .rs-range-btn:hover { opacity: 0.95; }
     .rs-range-btn[data-active="1"] {
@@ -509,6 +585,64 @@ function activate(api) {
       color: #F59E0B;
       background: color-mix(in srgb, #F59E0B 18%, transparent);
       box-shadow: inset 0 0 0 1px color-mix(in srgb, #F59E0B 34%, transparent);
+    }
+    .rs-range-bar[data-mode="read-unread"] .rs-range-btn[data-active="1"] {
+      color: var(--rs-unread-color, #22C55E);
+      background: color-mix(in srgb, var(--rs-unread-color, #22C55E) 18%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rs-unread-color, #22C55E) 36%, transparent);
+    }
+    .rs-slot-bar {
+      display: flex; flex-direction: column; gap: 5px;
+      padding: 5px 6px; border-radius: 8px;
+      background: color-mix(in srgb, var(--rs-unread-color, #22C55E) 7%, color-mix(in srgb, currentColor 4%, transparent));
+      border: 1px solid color-mix(in srgb, var(--rs-unread-color, #22C55E) 22%, transparent);
+    }
+    .rs-slot-bar[hidden] { display: none; }
+    .rs-slot-inputs {
+      display: flex; align-items: center; gap: 4px;
+      font-size: 10px; opacity: 0.88;
+    }
+    .rs-slot-time {
+      box-sizing: border-box; flex: 1 1 0; min-width: 0; height: 22px;
+      padding: 0 5px; border-radius: 6px;
+      font-size: 10.5px; color: inherit;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: color-mix(in srgb, currentColor 7%, transparent);
+      border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+      outline: none;
+    }
+    .rs-slot-time:focus {
+      border-color: color-mix(in srgb, var(--rs-unread-color, #22C55E) 58%, transparent);
+    }
+    .rs-slot-chips {
+      display: flex; flex-wrap: wrap; gap: 3px;
+    }
+    .rs-slot-chip {
+      all: unset; box-sizing: border-box; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 2px 6px; border-radius: 999px;
+      font-size: 9.5px; font-weight: 500;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      color: inherit; opacity: 0.78;
+      background: color-mix(in srgb, currentColor 7%, transparent);
+      border: 1px solid transparent;
+      transition: background-color 110ms ease, opacity 110ms ease, border-color 110ms ease;
+    }
+    .rs-slot-chip:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
+    .rs-slot-chip[data-active="1"] {
+      opacity: 1; font-weight: 600;
+      color: var(--rs-unread-color, #22C55E);
+      background: color-mix(in srgb, var(--rs-unread-color, #22C55E) 16%, transparent);
+      border-color: color-mix(in srgb, var(--rs-unread-color, #22C55E) 38%, transparent);
+    }
+    .rs-slot-hint {
+      font-size: 10px; opacity: 0.62; line-height: 1.35;
+    }
+    .rs-pill[data-kind="read-unread"][data-active="1"] {
+      color: var(--rs-unread-color, #22C55E);
+      background: color-mix(in srgb, var(--rs-unread-color, #22C55E) 16%, transparent);
+      border-color: color-mix(in srgb, var(--rs-unread-color, #22C55E) 38%, transparent);
     }
     .rs-count {
       margin-left: auto; font-size: 10px; opacity: 0.52;
@@ -660,11 +794,31 @@ function activate(api) {
       }
     }
     @keyframes rs-jump-flash {
-      0% { box-shadow: 0 0 0 2px var(--rs-state-color, var(--rs-cur-bar)), 0 0 16px color-mix(in srgb, var(--rs-state-color, var(--rs-cur-bar)) 65%, transparent); }
-      100% { box-shadow: 0 0 0 0 transparent; }
+      0%   { opacity: 0; }
+      18%  { opacity: 1; }
+      46%  { opacity: 0.24; }
+      72%  { opacity: 0.96; }
+      100% { opacity: 0; }
     }
     .rs-row[data-rs-flash="1"] {
-      animation: rs-jump-flash 1.1s ease-out !important;
+      position: relative;
+      z-index: 4;
+    }
+    .rs-row[data-rs-flash="1"]::after {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 8;
+      border: 1.5px solid var(--rs-flash-color, var(--rs-state-color, #38BDF8));
+      background: color-mix(in srgb, var(--rs-flash-color, var(--rs-state-color, #38BDF8)) 28%, transparent);
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--rs-flash-color, var(--rs-state-color, #38BDF8)) 55%, transparent),
+        0 0 18px color-mix(in srgb, var(--rs-flash-color, var(--rs-state-color, #38BDF8)) 52%, transparent),
+        inset 0 0 12px color-mix(in srgb, var(--rs-flash-color, var(--rs-state-color, #38BDF8)) 24%, transparent);
+      opacity: 0;
+      animation: rs-jump-flash 2s ease-in-out 1 forwards;
     }
 
     /* Axis 2 — Currently viewed session ("在看"): configurable background hue + calm focus framing */
@@ -800,6 +954,14 @@ function activate(api) {
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
+    .rs-time[data-read-tag="1"] {
+      opacity: 0.92;
+      padding: 1px 4.5px; border-radius: 4px;
+      font-size: 9.5px; font-weight: 600;
+      color: color-mix(in oklab, var(--rs-unread-color, #22C55E) 84%, currentColor);
+      background: color-mix(in srgb, var(--rs-unread-color, #22C55E) 15%, transparent);
+      border: 1px solid color-mix(in srgb, var(--rs-unread-color, #22C55E) 30%, transparent);
+    }
 
     .rs-more {
       all: unset; box-sizing: border-box; cursor: pointer;
@@ -819,7 +981,10 @@ function activate(api) {
   // ---- View State ----
   let isOpen = false;
   let timeRange = TIME_RANGES.some((r) => r.id === DEFAULT_TIME_RANGE) ? DEFAULT_TIME_RANGE : "today";
-  let filterMode = "all"; // "all" | "active"
+  let filterMode = "all"; // "all" | "active" | "read-unread"
+  let readTimeRange = "today"; // "15m" | "30m" | "1h" | "3h" | "today" | "slot"
+  let slotStartHM = "";
+  let slotEndHM = "";
   let sortMode = DEFAULT_SORT; // "recent" | "active-first"
   let searchQuery = "";
   let isComposing = false;
@@ -843,8 +1008,10 @@ function activate(api) {
   let refreshBtnEl = null;
   let currentBarEl = null;
   let rangeBarEl = null;
+  let slotBarEl = null;
   let pillsEl = null;
   let activeFilterBadgeEl = null;
+  let readFilterBadgeEl = null;
   let countEl = null;
   let moreBtnEl = null;
   let emptyEl = null;
@@ -865,6 +1032,127 @@ function activate(api) {
     if (rangeId === "all") return true;
     const cutoff = rangeCutoff(rangeId, now);
     return item.ts >= cutoff;
+  }
+
+  function formatHM(ts) {
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function parseTodayHM(hm, now) {
+    const m = typeof hm === "string" ? hm.match(/^(\d{1,2}):(\d{2})$/) : null;
+    if (!m) return 0;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return 0;
+    const d = new Date(now);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, min, 0, 0).getTime();
+  }
+
+  function ensureDefaultSlotBounds(now, events) {
+    if (slotStartHM && slotEndHM) return;
+    const startOfToday = rangeCutoff("today", now);
+    const todayEvs = events.filter((e) => e.readAt >= startOfToday);
+    if (todayEvs.length > 0) {
+      const latest = todayEvs[0].readAt;
+      const d = new Date(latest);
+      const bucketMin = d.getMinutes() < 30 ? 0 : 30;
+      const bStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), bucketMin, 0, 0).getTime();
+      const bEnd = Math.min(bStart + 29 * 60_000, startOfToday + 23 * 3600_000 + 59 * 60_000);
+      slotStartHM = formatHM(bStart);
+      slotEndHM = formatHM(bEnd);
+    } else {
+      const startTs = Math.max(startOfToday, now - 30 * 60_000);
+      slotStartHM = formatHM(startTs);
+      slotEndHM = formatHM(now);
+    }
+  }
+
+  function readWindowBounds(rangeId, now) {
+    const startOfToday = rangeCutoff("today", now);
+    const spec = READ_TIME_RANGES.find((r) => r.id === rangeId);
+    if (spec && spec.ms > 0) {
+      return { start: Math.max(startOfToday, now - spec.ms), end: now + 60_000 };
+    }
+    if (rangeId === "slot") {
+      const s = parseTodayHM(slotStartHM, now) || Math.max(startOfToday, now - 30 * 60_000);
+      const eRaw = parseTodayHM(slotEndHM, now);
+      // Include the full end minute (:59.999)
+      const e = eRaw ? (eRaw + 59_999) : (now + 60_000);
+      return s <= e ? { start: s, end: e } : { start: e - 59_999, end: s + 59_999 };
+    }
+    return { start: startOfToday, end: now + 60_000 };
+  }
+
+  function buildTodayReadSlots(events, now) {
+    const startOfToday = rangeCutoff("today", now);
+    const buckets = new Map(); // bucketStartMs -> { start, end, startHM, endHM, keys: Set }
+    for (const ev of events) {
+      if (ev.readAt < startOfToday) continue;
+      const d = new Date(ev.readAt);
+      const bMin = d.getMinutes() < 30 ? 0 : 30;
+      const bStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), bMin, 0, 0).getTime();
+      const bEnd = Math.min(bStart + 29 * 60_000, startOfToday + 23 * 3600_000 + 59 * 60_000);
+      let b = buckets.get(bStart);
+      if (!b) {
+        b = {
+          start: bStart,
+          end: bEnd,
+          startHM: formatHM(bStart),
+          endHM: formatHM(bEnd),
+          keys: new Set(),
+        };
+        buckets.set(bStart, b);
+      }
+      b.keys.add(ev.key);
+    }
+    return [...buckets.values()]
+      .sort((a, b) => b.start - a.start)
+      .slice(0, 8)
+      .map((b) => ({ startHM: b.startHM, endHM: b.endHM, count: b.keys.size }));
+  }
+
+  function collectReadUnreadByKey(now, rangeId) {
+    const events = loadUnreadReadLog(now);
+    const { start, end } = readWindowBounds(rangeId, now);
+    const byKey = new Map();
+    for (const ev of events) {
+      if (ev.readAt < start || ev.readAt > end) continue;
+      const existing = byKey.get(ev.key);
+      if (!existing) {
+        byKey.set(ev.key, {
+          key: ev.key,
+          readAt: ev.readAt,
+          readCount: 1,
+          readVia: ev.via || "click",
+          readTimes: [formatHM(ev.readAt)],
+        });
+      } else {
+        existing.readCount += 1;
+        if (ev.readAt > existing.readAt) {
+          existing.readAt = ev.readAt;
+          existing.readVia = ev.via || existing.readVia;
+        }
+        const hm = formatHM(ev.readAt);
+        if (!existing.readTimes.includes(hm) && existing.readTimes.length < 5) {
+          existing.readTimes.push(hm);
+        }
+      }
+    }
+    return byKey;
+  }
+
+  function countTodayReadUnread(now, liveKeysSet) {
+    const startOfToday = rangeCutoff("today", now);
+    const events = loadUnreadReadLog(now);
+    const uniq = new Set();
+    for (const ev of events) {
+      if (ev.readAt < startOfToday) continue;
+      if (liveKeysSet && !liveKeysSet.has(ev.key)) continue;
+      uniq.add(ev.key);
+    }
+    return uniq.size;
   }
 
   // ---- React Fiber metadata & real timestamp extraction ----
@@ -1373,6 +1661,20 @@ function activate(api) {
       const prevState = prevStateByKey.get(key);
       prevStateByKey.set(key, state);
 
+      if (state === "unread") {
+        recentUnreadAt.set(key, now);
+      } else if (domSelected && (prevState === "unread" || (now - (recentUnreadAt.get(key) || 0) <= 3000))) {
+        recentUnreadAt.delete(key);
+        recordUnreadReadLocal({
+          key,
+          via: "click",
+          title,
+          project,
+          projectColor,
+          activityTs: ts,
+        });
+      }
+
       if (!ts) {
         // Fallback ONLY when Fiber genuinely lacks any activity timestamp field
         if (state !== "idle" && (prevState !== state || !activityCache[key])) {
@@ -1419,7 +1721,41 @@ function activate(api) {
     return { items, rawRowCount: rows.length, now };
   }
 
+  function attachReadMeta(items, now) {
+    if (filterMode !== "read-unread") return;
+    const readMap = collectReadUnreadByKey(now, readTimeRange);
+    for (const item of items) {
+      const rec = readMap.get(item.key);
+      if (rec) {
+        item.readAt = rec.readAt;
+        item.readCount = rec.readCount;
+        item.readVia = rec.readVia;
+        item.readTimes = rec.readTimes;
+      } else {
+        item.readAt = 0;
+        item.readCount = 0;
+        item.readVia = "";
+        item.readTimes = null;
+      }
+    }
+  }
+
   function filterSessions(items, now) {
+    if (filterMode === "read-unread") {
+      attachReadMeta(items, now);
+      let filtered = items.filter((s) => s.readAt > 0);
+      if (searchQuery) {
+        filtered = filtered.filter((s) =>
+          s.title.toLowerCase().includes(searchQuery) || s.project.toLowerCase().includes(searchQuery)
+        );
+      }
+      filtered.sort((a, b) => {
+        if (a.readAt !== b.readAt) return b.readAt - a.readAt;
+        return b.ts - a.ts;
+      });
+      return filtered;
+    }
+
     let filtered = items.filter((s) => inTimeRange(s, timeRange, now));
     if (filterMode === "active") {
       filtered = filtered.filter((s) => s.state !== "idle");
@@ -1436,6 +1772,23 @@ function activate(api) {
   function jumpToSession(key) {
     const row = findLiveRowByKey(key);
     if (!row) return;
+
+    // Record immediately if the clicked row is currently unread
+    const liveMeta = readRowFiberMeta(row);
+    const liveState = resolveRowState(row, liveMeta, false);
+    if (liveState === "unread") {
+      const ctColors = buildColorTabsMap();
+      const title = cleanTitleText(liveMeta.title) || cleanRowTitle(row) || "未命名会话";
+      const { project, projectColor } = resolveProjectInfo(row, liveMeta, ctColors);
+      recordUnreadReadLocal({
+        key,
+        via: "recent",
+        title,
+        project,
+        projectColor,
+        activityTs: liveMeta.activityTs || 0,
+      });
+    }
 
     // Highlight immediately on frame 0 without touching row order
     optimisticSelectedKey = key;
@@ -1500,14 +1853,22 @@ function activate(api) {
     if (item.selected) parts.push("【当前正在看】");
     parts.push(item.title);
     if (item.project) parts.push(`[${item.project}]`);
+    if (filterMode === "read-unread" && item.readAt) {
+      const viaLabel = READ_VIA_LABELS[item.readVia] || "";
+      const readTime = formatExactTime(item.readAt, now);
+      const readRel = formatRelativeTime(item.readAt, now);
+      const countNote = item.readCount > 1 ? `（共 ${item.readCount} 次：${item.readTimes.join(" / ")}）` : "";
+      parts.push(`${readTime} 查看（${readRel}${viaLabel ? ` · ${viaLabel}` : ""}）${countNote}`);
+    }
     if (item.state !== "idle") {
       const lbl = STATUS_LABELS[item.state] || item.state;
       const elapsed = TIMED_STATES.has(item.state) && item.elapsedMs > 0 ? formatElapsedMs(item.elapsedMs) : "";
       parts.push(elapsed ? `${lbl} (${elapsed})` : lbl);
     }
     const exact = formatExactTime(item.ts, now);
-    if (rel && exact) parts.push(`${rel} (${exact})`);
-    else if (rel || exact) parts.push(rel || exact);
+    const actPrefix = filterMode === "read-unread" ? "上次活跃 " : "";
+    if (rel && exact) parts.push(`${actPrefix}${rel} (${exact})`);
+    else if (rel || exact) parts.push(`${actPrefix}${rel || exact}`);
     return parts.join(" · ");
   }
 
@@ -1555,12 +1916,10 @@ function activate(api) {
     statusSpan.className = "rs-status";
     tail.appendChild(statusSpan);
 
-    let timeSpan = null;
-    if (SHOW_RELATIVE_TIME) {
-      timeSpan = document.createElement("span");
-      timeSpan.className = "rs-time";
-      tail.appendChild(timeSpan);
-    }
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "rs-time";
+    if (!SHOW_RELATIVE_TIME) timeSpan.style.display = "none";
+    tail.appendChild(timeSpan);
     btn.appendChild(tail);
 
     return { btn, titleSpan, tagSpan, curSpan, statusSpan, timeSpan };
@@ -1608,37 +1967,57 @@ function activate(api) {
 
     const rel = SHOW_RELATIVE_TIME ? formatRelativeTime(item.ts, now) : "";
     if (timeSpan) {
-      if (timeSpan.textContent !== rel) timeSpan.textContent = rel;
-      // On active rows, the live status+elapsed badge replaces redundant "刚刚" to keep rows crisp
-      timeSpan.style.display = (!badge.text && rel) ? "" : "none";
+      if (filterMode === "read-unread" && item.readAt) {
+        const readTag = `${formatHM(item.readAt)} 看`;
+        if (timeSpan.textContent !== readTag) timeSpan.textContent = readTag;
+        if (timeSpan.getAttribute("data-read-tag") !== "1") timeSpan.setAttribute("data-read-tag", "1");
+        timeSpan.style.display = "";
+      } else {
+        if (timeSpan.hasAttribute("data-read-tag")) timeSpan.removeAttribute("data-read-tag");
+        if (timeSpan.textContent !== rel) timeSpan.textContent = rel;
+        // On active rows, the live status+elapsed badge replaces redundant "刚刚" to keep rows crisp
+        timeSpan.style.display = (!badge.text && rel) ? "" : "none";
+      }
     }
 
     const tip = buildRowTooltip(item, rel, now);
     if (btn.title !== tip) btn.title = tip;
   }
 
-  function flashRowNode(btn) {
+  const rsFlashTimers = new WeakMap();
+
+  function flashRowNode(btn, flashColor = "") {
     if (!btn) return;
+    const prev = rsFlashTimers.get(btn);
+    if (prev) clearTimeout(prev);
     btn.removeAttribute("data-rs-flash");
+    if (flashColor) btn.style.setProperty("--rs-flash-color", flashColor);
+    else btn.style.removeProperty("--rs-flash-color");
     void btn.offsetWidth;
     btn.setAttribute("data-rs-flash", "1");
-    setTimeout(() => btn.removeAttribute("data-rs-flash"), 1150);
+    rsFlashTimers.set(btn, setTimeout(() => {
+      btn.removeAttribute("data-rs-flash");
+      btn.style.removeProperty("--rs-flash-color");
+      rsFlashTimers.delete(btn);
+    }, 2080));
   }
 
-  function locateCurrentSession() {
-    if (!isOpen || !listEl) return;
+  function locateSession(targetSid = "", flashColor = "") {
+    if (!isOpen || !listEl) return false;
     const { items, now } = collectSessions();
-    const cur = items.find((i) => i.selected);
-    if (!cur) return;
+    const cur = targetSid
+      ? items.find((i) => i.sid === targetSid || i.key === targetSid || sessionIdOfKey(i.key) === targetSid)
+      : items.find((i) => i.selected);
+    if (!cur) return false;
 
     const existing = rowNodeMap.get(cur.key);
     if (existing && existing.btn.isConnected) {
       existing.btn.scrollIntoView({ behavior: "smooth", block: "center" });
-      flashRowNode(existing.btn);
-      return;
+      flashRowNode(existing.btn, flashColor);
+      return true;
     }
 
-    // Current session is outside the current filter/range/limit: widen only what's needed to reveal it
+    // Target session is outside the current filter/range/limit: widen only what's needed to reveal it
     let needRebuild = false;
     if (searchQuery) {
       searchQuery = "";
@@ -1648,8 +2027,14 @@ function activate(api) {
     if (filterMode === "active" && cur.state === "idle") {
       filterMode = "all";
       needRebuild = true;
+    } else if (filterMode === "read-unread") {
+      const readMap = collectReadUnreadByKey(now, readTimeRange);
+      if (!readMap.has(cur.key)) {
+        filterMode = "all";
+        needRebuild = true;
+      }
     }
-    if (!inTimeRange(cur, timeRange, now)) {
+    if (filterMode !== "read-unread" && !inTimeRange(cur, timeRange, now)) {
       const nextRange = TIME_RANGES.find((r) => inTimeRange(cur, r.id, now))?.id || "all";
       timeRange = nextRange;
       needRebuild = true;
@@ -1674,9 +2059,14 @@ function activate(api) {
       const revealed = rowNodeMap.get(cur.key);
       if (revealed && revealed.btn.isConnected) {
         revealed.btn.scrollIntoView({ behavior: "smooth", block: "center" });
-        flashRowNode(revealed.btn);
+        flashRowNode(revealed.btn, flashColor);
       }
     });
+    return true;
+  }
+
+  function locateCurrentSession() {
+    locateSession();
   }
 
   function updateCurrentContext(items, visibleSet) {
@@ -1705,6 +2095,20 @@ function activate(api) {
         if (numSpan && numSpan.textContent !== String(activeTotal)) numSpan.textContent = String(activeTotal);
       } else {
         activeFilterBadgeEl.style.display = "none";
+      }
+    }
+
+    // Live today read-unread count inside the "看过未读" filter pill
+    if (readFilterBadgeEl) {
+      const liveKeys = new Set(items.map((i) => i.key));
+      const todayReadCount = countTodayReadUnread(Date.now(), liveKeys);
+      if (todayReadCount > 0) {
+        readFilterBadgeEl.style.display = "";
+        readFilterBadgeEl.style.setProperty("--rs-pill-accent", STATUS_COLORS.unread || "#22C55E");
+        const numSpan = readFilterBadgeEl.lastElementChild;
+        if (numSpan && numSpan.textContent !== String(todayReadCount)) numSpan.textContent = String(todayReadCount);
+      } else {
+        readFilterBadgeEl.style.display = "none";
       }
     }
 
@@ -1777,8 +2181,42 @@ function activate(api) {
       emptyEl.className = "rs-empty";
     }
     emptyEl.innerHTML = "";
-    const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || "";
     const msg = document.createElement("div");
+    if (filterMode === "read-unread") {
+      const now = Date.now();
+      const todayCount = countTodayReadUnread(now, null);
+      if (readTimeRange === "slot" && slotStartHM && slotEndHM) {
+        msg.textContent = `今天 ${slotStartHM}–${slotEndHM} 没有点过的未读会话`;
+      } else if (readTimeRange === "today") {
+        msg.textContent = "今天还没有记录到点击查看的未读会话";
+      } else {
+        const rLabel = READ_TIME_RANGES.find((r) => r.id === readTimeRange)?.label || readTimeRange;
+        msg.textContent = `近 ${rLabel} 没有点过的未读会话`;
+      }
+      emptyEl.appendChild(msg);
+      if (readTimeRange !== "today" && todayCount > 0) {
+        const fallbackBtn = document.createElement("button");
+        fallbackBtn.type = "button";
+        fallbackBtn.className = "rs-empty-btn";
+        fallbackBtn.textContent = `查看今天全部 (${todayCount})`;
+        fallbackBtn.addEventListener("click", () => {
+          readTimeRange = "today";
+          expandedLimit = false;
+          renderToolbarPills();
+          rebuildSnapshot(true);
+        });
+        emptyEl.appendChild(fallbackBtn);
+      } else if (todayCount === 0) {
+        const hint = document.createElement("div");
+        hint.style.cssText = "margin-top:6px;font-size:10.5px;opacity:0.7;line-height:1.45;";
+        hint.textContent = "点顶部「未读」胶囊、快捷键或侧边栏未读行后，会自动记录查看时间";
+        emptyEl.appendChild(hint);
+      }
+      if (emptyEl.parentElement !== listEl) listEl.appendChild(emptyEl);
+      return;
+    }
+
+    const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || "";
     msg.textContent = filterMode === "active"
       ? `${rangeLabel}没有活跃中的会话`
       : `${rangeLabel}没有匹配的对话`;
@@ -1888,7 +2326,7 @@ function activate(api) {
 
     frozenKeys = filtered.map((s) => s.key);
     frozenSet = new Set(frozenKeys);
-    frozenTsByKey = new Map(filtered.map((s) => [s.key, s.ts]));
+    frozenTsByKey = new Map(filtered.map((s) => [s.key, filterMode === "read-unread" ? (s.readAt || 0) : s.ts]));
     pendingDriftCount = 0;
 
     const navScroll = VIEW_MODE === "inline" ? document.querySelector(".dframe-nav-scroll") : panelEl;
@@ -1906,6 +2344,7 @@ function activate(api) {
     if (!isOpen || !listEl) return;
     syncPanelTheme();
     const { items, now } = collectSessions();
+    if (filterMode === "read-unread") attachReadMeta(items, now);
 
     // If panel opened before Claude finished mounting sidebar rows, hydrate once rows appear
     if (lastSnapshotTotalSessions === 0 && items.length > 0 && frozenKeys.length === 0) {
@@ -1940,11 +2379,12 @@ function activate(api) {
         continue;
       }
       const oldTs = frozenTsByKey.get(s.key) || 0;
+      const curTs = filterMode === "read-unread" ? (s.readAt || 0) : s.ts;
       const oldIdx = frozenRank.get(s.key);
-      if (oldIdx > 0 && s.ts - oldTs >= 5_000 && liveIdx < oldIdx) {
+      if (oldIdx > 0 && curTs - oldTs >= 5_000 && liveIdx < oldIdx) {
         const prevKeyAbove = frozenKeys[oldIdx - 1];
         const prevTsAbove = frozenTsByKey.get(prevKeyAbove) || 0;
-        if (s.ts > prevTsAbove) drift += 1;
+        if (curTs > prevTsAbove) drift += 1;
       }
     }
     if (drift !== pendingDriftCount) {
@@ -2021,6 +2461,11 @@ function activate(api) {
     rangeBarEl.className = "rs-range-bar";
     toolbar.appendChild(rangeBarEl);
 
+    slotBarEl = document.createElement("div");
+    slotBarEl.className = "rs-slot-bar";
+    slotBarEl.hidden = true;
+    toolbar.appendChild(slotBarEl);
+
     pillsEl = document.createElement("div");
     pillsEl.className = "rs-toolbar-pills";
     toolbar.appendChild(pillsEl);
@@ -2051,24 +2496,128 @@ function activate(api) {
     return panelEl;
   }
 
+  function renderSlotBar() {
+    if (!slotBarEl) return;
+    if (filterMode !== "read-unread" || readTimeRange !== "slot") {
+      slotBarEl.hidden = true;
+      return;
+    }
+    const now = Date.now();
+    const events = loadUnreadReadLog(now);
+    ensureDefaultSlotBounds(now, events);
+    slotBarEl.hidden = false;
+    slotBarEl.innerHTML = "";
+
+    const inputRow = document.createElement("div");
+    inputRow.className = "rs-slot-inputs";
+
+    const startInput = document.createElement("input");
+    startInput.type = "time";
+    startInput.className = "rs-slot-time";
+    startInput.value = slotStartHM;
+    startInput.title = "今天开始时间";
+    startInput.addEventListener("change", () => {
+      if (startInput.value) {
+        slotStartHM = startInput.value;
+        expandedLimit = false;
+        renderSlotBar();
+        rebuildSnapshot(true);
+      }
+    });
+
+    const sep = document.createElement("span");
+    sep.textContent = "~";
+
+    const endInput = document.createElement("input");
+    endInput.type = "time";
+    endInput.className = "rs-slot-time";
+    endInput.value = slotEndHM;
+    endInput.title = "今天结束时间";
+    endInput.addEventListener("change", () => {
+      if (endInput.value) {
+        slotEndHM = endInput.value;
+        expandedLimit = false;
+        renderSlotBar();
+        rebuildSnapshot(true);
+      }
+    });
+
+    inputRow.append(startInput, sep, endInput);
+    slotBarEl.appendChild(inputRow);
+
+    const slots = buildTodayReadSlots(events, now);
+    if (slots.length > 0) {
+      const chips = document.createElement("div");
+      chips.className = "rs-slot-chips";
+      for (const s of slots) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "rs-slot-chip";
+        const active = slotStartHM === s.startHM && slotEndHM === s.endHM;
+        if (active) chip.setAttribute("data-active", "1");
+        chip.textContent = `${s.startHM}–${s.endHM} (${s.count})`;
+        chip.title = `筛选今天 ${s.startHM} 到 ${s.endHM} 期间点击查看的未读会话`;
+        chip.addEventListener("click", () => {
+          slotStartHM = s.startHM;
+          slotEndHM = s.endHM;
+          expandedLimit = false;
+          renderSlotBar();
+          rebuildSnapshot(true);
+        });
+        chips.appendChild(chip);
+      }
+      slotBarEl.appendChild(chips);
+    } else {
+      const hint = document.createElement("div");
+      hint.className = "rs-slot-hint";
+      hint.textContent = "今天有未读查看记录后，这里会自动生成半小时快捷时段";
+      slotBarEl.appendChild(hint);
+    }
+  }
+
   function renderToolbarPills() {
     if (rangeBarEl) {
       rangeBarEl.innerHTML = "";
-      for (const r of TIME_RANGES) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "rs-range-btn";
-        if (timeRange === r.id) b.setAttribute("data-active", "1");
-        b.textContent = r.label;
-        b.addEventListener("click", () => {
-          timeRange = r.id;
-          expandedLimit = false;
-          renderToolbarPills();
-          rebuildSnapshot(true);
-        });
-        rangeBarEl.appendChild(b);
+      if (filterMode === "read-unread") {
+        rangeBarEl.setAttribute("data-cols", "6");
+        rangeBarEl.setAttribute("data-mode", "read-unread");
+        for (const r of READ_TIME_RANGES) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "rs-range-btn";
+          if (readTimeRange === r.id) b.setAttribute("data-active", "1");
+          b.textContent = r.label;
+          b.title = r.id === "slot"
+            ? "按今天半小时快捷时段或自定义起止时间筛选"
+            : (r.id === "today" ? "今天全部点击查看的未读会话" : `最近 ${r.label} 内点击查看的未读会话`);
+          b.addEventListener("click", () => {
+            readTimeRange = r.id;
+            expandedLimit = false;
+            renderToolbarPills();
+            rebuildSnapshot(true);
+          });
+          rangeBarEl.appendChild(b);
+        }
+      } else {
+        rangeBarEl.removeAttribute("data-cols");
+        rangeBarEl.removeAttribute("data-mode");
+        for (const r of TIME_RANGES) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "rs-range-btn";
+          if (timeRange === r.id) b.setAttribute("data-active", "1");
+          b.textContent = r.label;
+          b.addEventListener("click", () => {
+            timeRange = r.id;
+            expandedLimit = false;
+            renderToolbarPills();
+            rebuildSnapshot(true);
+          });
+          rangeBarEl.appendChild(b);
+        }
       }
     }
+    renderSlotBar();
     if (!pillsEl) return;
     pillsEl.innerHTML = "";
 
@@ -2095,11 +2644,28 @@ function activate(api) {
     activePill.appendChild(activeFilterBadgeEl);
     pillsEl.appendChild(activePill);
 
-    pillsEl.appendChild(mkPill(sortMode === "recent" ? "按时间" : "活跃优先", true, () => {
-      sortMode = sortMode === "recent" ? "active-first" : "recent";
+    const readPill = mkPill("看过未读", filterMode === "read-unread", () => {
+      filterMode = filterMode === "read-unread" ? "all" : "read-unread";
+      expandedLimit = false;
       renderToolbarPills();
       rebuildSnapshot(true);
-    }));
+    });
+    readPill.setAttribute("data-kind", "read-unread");
+    readPill.title = "查看今天点击看过的未读（已完成）会话，支持短时间段快速筛选";
+    readFilterBadgeEl = document.createElement("span");
+    readFilterBadgeEl.className = "rs-pill-badge";
+    readFilterBadgeEl.style.display = "none";
+    readFilterBadgeEl.innerHTML = "<i></i><span>0</span>";
+    readPill.appendChild(readFilterBadgeEl);
+    pillsEl.appendChild(readPill);
+
+    if (filterMode !== "read-unread") {
+      pillsEl.appendChild(mkPill(sortMode === "recent" ? "按时间" : "活跃优先", true, () => {
+        sortMode = sortMode === "recent" ? "active-first" : "recent";
+        renderToolbarPills();
+        rebuildSnapshot(true);
+      }));
+    }
 
     countEl = document.createElement("span");
     countEl.className = "rs-count";
@@ -2135,7 +2701,7 @@ function activate(api) {
       mountInlinePanel(navScroll, shell);
       navScroll.scrollTop = 0;
     }
-    updateEntry();
+    updateEntry(true);
     rebuildSnapshot(true);
   }
 
@@ -2163,14 +2729,16 @@ function activate(api) {
     refreshBtnEl = null;
     currentBarEl = null;
     rangeBarEl = null;
+    slotBarEl = null;
     pillsEl = null;
     activeFilterBadgeEl = null;
+    readFilterBadgeEl = null;
     countEl = null;
     if (overlayEl) {
       overlayEl.remove();
       overlayEl = null;
     }
-    updateEntry();
+    updateEntry(true);
   }
 
   function toggleView() {
@@ -2178,7 +2746,12 @@ function activate(api) {
   }
 
   // ---- Sidebar Entry Button ----
-  function updateEntry() {
+  let lastEntryUpdateAt = 0;
+  function updateEntry(force = false) {
+    const now = performance.now();
+    if (!force && !isOpen && entryEl && entryEl.isConnected && now - lastEntryUpdateAt < 300) return;
+    lastEntryUpdateAt = now;
+
     const navScroll = document.querySelector(".dframe-nav-scroll");
     const host = navScroll?.parentElement ?? sidebar.sections()[0]?.parentElement ?? null;
     if (!host) return;
@@ -2290,9 +2863,30 @@ function activate(api) {
     if (isOpen) syncOpenPanelInPlace();
   }
 
+  function onUnreadReadLogged() {
+    if (!isOpen) return;
+    if (filterMode === "read-unread") {
+      if (readTimeRange === "slot") renderSlotBar();
+      if (frozenKeys.length === 0) {
+        rebuildSnapshot(false);
+        return;
+      }
+    }
+    syncOpenPanelInPlace();
+  }
+
+  function onLocateSessionEvent(e) {
+    if (!isOpen || !e?.detail) return;
+    if (locateSession(e.detail.sessionId || "", e.detail.color || "")) {
+      e.detail.handled = true;
+    }
+  }
+
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("cdm:ssg-theme-changed", onSsgThemeChanged);
+  window.addEventListener("cdm:unread-read-logged", onUnreadReadLogged);
+  window.addEventListener("cdm:locate-session", onLocateSessionEvent);
 
   // Periodic in-place refresh for live status timers & relative timestamps (every 2s while open; never reorders)
   const tickId = setInterval(() => {
@@ -2300,8 +2894,12 @@ function activate(api) {
   }, 2_000);
 
   // ---- Sync with page mutations ----
-  function sync() {
-    updateEntry();
+  function sync(hint) {
+    // Skip main-chat streaming mutations that didn't touch the sidebar or URL
+    if (hint && !hint.sidebarChanged && !hint.urlChanged && entryEl && entryEl.isConnected) {
+      return;
+    }
+    updateEntry(false);
     if (isOpen) {
       const navScroll = document.querySelector(".dframe-nav-scroll");
       if (VIEW_MODE === "inline" && navScroll && !navScroll.hasAttribute("data-rs-inline-open")) {
@@ -2336,9 +2934,13 @@ function activate(api) {
       version: api.version,
       viewMode: VIEW_MODE,
       timeRange,
+      readTimeRange,
+      slotRange: slotStartHM && slotEndHM ? `${slotStartHM}-${slotEndHM}` : null,
       sortMode,
       filterMode,
       isOpen,
+      todayReadUnreadCount: countTodayReadUnread(now, new Set(items.map((i) => i.key))),
+      unreadLogTotal: loadUnreadReadLog(now).length,
       entryMounted: Boolean(entryEl && entryEl.isConnected),
       rawRowCount,
       totalSessions: items.length,
@@ -2376,6 +2978,8 @@ function activate(api) {
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("cdm:ssg-theme-changed", onSsgThemeChanged);
+    window.removeEventListener("cdm:unread-read-logged", onUnreadReadLogged);
+    window.removeEventListener("cdm:locate-session", onLocateSessionEvent);
     closeView();
     if (entryEl) entryEl.remove();
     entryEl = null;

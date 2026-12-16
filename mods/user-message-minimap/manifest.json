@@ -1,10 +1,10 @@
 {
   "id": "user-message-minimap",
   "name": "我的消息缩略图 (User Message Minimap)",
-  "version": "1.0.1",
-  "description": "Automatically shows a sleek right-edge minimap and expandable outline of ONLY your sent messages inside every session, with hover preview, active viewport sync, instant filtering, and one-click jump.",
+  "version": "1.1.0",
+  "description": "Automatically shows a sleek left/right-dockable minimap and expandable outline of ONLY your sent messages inside every session, with switchable high-contrast color schemes, drag-to-snap positioning, hover preview, active viewport sync, instant filtering, and one-click jump.",
   "author": "hangvlog",
-  "icon": { "symbol": "list.bullet.indent", "color": "#6366F1" },
+  "icon": { "symbol": "list.bullet.indent", "color": "#F59E0B" },
   "main": "main.js",
   "touches": ["main"],
   "settings": [
@@ -14,11 +14,33 @@
       "label": "Default display mode",
       "description": "How the user-message navigator appears when entering a session.",
       "options": [
-        { "value": "rail", "label": "右侧刻线缩略图（悬停预览，点击展开）" },
-        { "value": "drawer", "label": "进入会话自动展开列表" },
-        { "value": "pill", "label": "仅右上角数量胶囊（点击展开）" }
+        { "value": "drawer", "label": "进入会话自动展开列表（默认）" },
+        { "value": "rail", "label": "贴边刻线缩略图（悬停预览，点击展开）" },
+        { "value": "pill", "label": "仅角落数量胶囊（点击展开）" }
       ],
-      "default": "rail"
+      "default": "drawer"
+    },
+    {
+      "key": "dockSide",
+      "type": "choice",
+      "label": "Dock side",
+      "description": "Which edge of the conversation area to dock the message navigator. You can also flip or drag it between left and right directly in the panel.",
+      "options": [
+        { "value": "right", "label": "页面右侧（默认，不遮正文起笔）" },
+        { "value": "left", "label": "页面左侧（贴近阅读视线，不易遗忘）" }
+      ],
+      "default": "right"
+    },
+    {
+      "key": "colorScheme",
+      "type": "choice",
+      "label": "Color scheme",
+      "description": "Palette for the drawer, minimap rail, and jump highlight. Also switchable anytime via the palette button in the panel header.",
+      "options": [
+        { "value": "amber", "label": "暖琥珀金（高辨识，贴合 Claude 暖暗底）" },
+        { "value": "indigo", "label": "提亮冷靛蓝（清爽高对比，保留紫蓝色系）" }
+      ],
+      "default": "amber"
     },
     {
       "key": "toggleShortcut",

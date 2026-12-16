@@ -1,8 +1,8 @@
 {
   "id": "color-tabs",
   "name": "Color Tabs",
-  "version": "1.5.2",
-  "description": "Turns each project in the sidebar into a colored block with its own icon.",
+  "version": "1.6.1",
+  "description": "将侧边栏项目、分组、Recents（默认浅绿）与定时任务显示为彩色工作区块。空闲时隐藏标题右侧圆点，悬停显示「配色」按钮；工作区有运行中/已完成等任务时与顶部状态栏同色联动显示闪烁运行点与已完成标记。",
   "author": "thomasdqr",
   "icon": { "symbol": "swatchpalette.fill", "color": "#F0609E" },
   "main": "main.js",
@@ -11,6 +11,48 @@
     "icons": "icons.json"
   },
   "settings": [
+    {
+      "key": "recentsBlock",
+      "type": "toggle",
+      "label": "Recents（最近）工作区标记",
+      "description": "把侧边栏 Recents（最近）也作为工作区卡片标记，默认以柔和浅绿色区分。",
+      "default": true
+    },
+    {
+      "key": "recentsColor",
+      "type": "color",
+      "label": "Recents 工作区颜色",
+      "description": "Recents（最近）工作区的默认标记颜色（默认柔和浅绿）；在 Claude 侧边栏点击「配色」可随时修改。",
+      "presets": ["#6CC49B", "#7BC99F", "#52B788", "#81C784", "#6FC2B4", "#3DBE7A"],
+      "default": "#6CC49B"
+    },
+    {
+      "key": "recentsStyle",
+      "type": "choice",
+      "label": "Recents 着色深浅",
+      "description": "控制 Recents 浅绿色工作区的底色与边框柔和度。",
+      "options": [
+        { "value": "soft", "label": "极浅柔和（推荐）" },
+        { "value": "standard", "label": "与普通工作区一致" }
+      ],
+      "default": "soft"
+    },
+    {
+      "key": "defaultProjectColor",
+      "type": "color",
+      "label": "默认工作区颜色",
+      "description": "未单独配色的项目/分组默认色；在 Claude 侧边栏点击工作区图标或悬停标题栏「配色」按钮，可为单个或全部工作区自定义颜色。",
+      "presets": ["#9AA3AE", "#6CC49B", "#5BC0F8", "#A07CF0", "#F08A3C", "#F0609E"],
+      "default": "#9AA3AE"
+    },
+    {
+      "key": "routinesColor",
+      "type": "color",
+      "label": "定时任务（Routines）颜色",
+      "description": "定时任务（Routines）工作区块的默认颜色。",
+      "presets": ["#D97757", "#F08A3C", "#F5B83D", "#6CC49B", "#4F86F7", "#A07CF0"],
+      "default": "#D97757"
+    },
     {
       "key": "runningAnimation",
       "type": "choice",

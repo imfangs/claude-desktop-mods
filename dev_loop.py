@@ -2,9 +2,10 @@
 """Closed-loop dev driver for Claude Desktop Mods (no restart needed).
 
 Usage:
-  python3 dev_loop.py reload [mod-id]  # Hot-reload all mods, or incrementally reload a single mod
-  python3 dev_loop.py verify           # Read live DOM & React Fiber status state from Claude into JSON
-  python3 dev_loop.py all [mod-id]     # Run reload (full or single mod), then verify
+  python3 dev_loop.py reload [mod-id]        # Hot-reload all mods, or incrementally reload a single mod
+  python3 dev_loop.py verify                 # Read live DOM & React Fiber status state from Claude into JSON
+  python3 dev_loop.py all [mod-id]           # Run reload (full or single mod), then verify
+  python3 dev_loop.py stats [--local|--json] # Report host & Claude process RSS + per-mod CPU/DOM/storage/heap stats
 """
 import ctypes
 import json
@@ -69,7 +70,7 @@ def run_reload(mod_id: str | None = None, timeout: float = 25.0) -> str:
     sys.exit("Timed out waiting for hot-reload log confirmation.")
 
 
-def run_verify(timeout: float = 20.0) -> dict:
+def run_verify(timeout: float = 20.0, quiet: bool = False) -> dict:
     ensure_app_running()
     if VERIFY_PATH.exists():
         VERIFY_PATH.unlink()
@@ -80,12 +81,172 @@ def run_verify(timeout: float = 20.0) -> dict:
             text = VERIFY_PATH.read_text(encoding="utf-8", errors="ignore").strip()
             if text:
                 data = json.loads(text)
-                print(json.dumps(data, indent=2, ensure_ascii=False))
+                if not quiet:
+                    print(json.dumps(data, indent=2, ensure_ascii=False))
                 if not data.get("ok"):
                     sys.exit(1)
                 return data
         time.sleep(0.2)
     sys.exit("Timed out waiting for /tmp/cdm-verify.json.")
+
+
+def collect_process_memory() -> dict:
+    """Measure live macOS RSS (MB) and %CPU for ClaudeDesktopMods and Claude processes."""
+    r = subprocess.run(
+        ["ps", "-axo", "pid=,rss=,%cpu=,comm="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    groups = {
+        "mods_host": [],
+        "claude_main": [],
+        "claude_renderer": [],
+        "claude_helper": [],
+        "claude_cli": [],
+    }
+    for line in r.stdout.splitlines():
+        parts = line.strip().split(None, 3)
+        if len(parts) < 4:
+            continue
+        pid_s, rss_s, cpu_s, comm = parts
+        try:
+            item = {
+                "pid": int(pid_s),
+                "rss_mb": round(int(rss_s) / 1024.0, 1),
+                "cpu_pct": round(float(cpu_s), 1),
+                "comm": comm,
+            }
+        except ValueError:
+            continue
+        if comm.endswith("/ClaudeDesktopMods") or comm == "ClaudeDesktopMods":
+            groups["mods_host"].append(item)
+        elif comm.endswith("/Claude.app/Contents/MacOS/Claude"):
+            groups["claude_main"].append(item)
+        elif "Claude Helper (Renderer)" in comm:
+            groups["claude_renderer"].append(item)
+        elif "/Claude.app/Contents/Frameworks/Claude Helper" in comm:
+            groups["claude_helper"].append(item)
+        elif comm.endswith("/claude") and "Claude" in comm:
+            groups["claude_cli"].append(item)
+
+    def summarize(items: list[dict]) -> dict:
+        return {
+            "count": len(items),
+            "total_rss_mb": round(sum(x["rss_mb"] for x in items), 1),
+            "total_cpu_pct": round(sum(x["cpu_pct"] for x in items), 1),
+            "processes": sorted(items, key=lambda x: x["rss_mb"], reverse=True),
+        }
+
+    return {k: summarize(v) for k, v in groups.items()}
+
+
+def collect_static_mod_sizes() -> dict:
+    root = Path(__file__).resolve().parent
+    rt_path = root / "runtime" / "runtime.js"
+    rt_kb = round(rt_path.stat().st_size / 1024.0, 1) if rt_path.exists() else 0.0
+    mods = []
+    mods_dir = root / "mods"
+    if mods_dir.is_dir():
+        for mdir in sorted(mods_dir.iterdir()):
+            mf = mdir / "manifest.json"
+            if not mf.is_file():
+                continue
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+            js_path = mdir / meta["main"]
+            js_kb = round(js_path.stat().st_size / 1024.0, 1) if js_path.is_file() else 0.0
+            asset_bytes = 0
+            for ap in meta.get("assets", {}).values():
+                p = mdir / ap
+                if p.is_file():
+                    asset_bytes += p.stat().st_size
+            mods.append({
+                "id": meta["id"],
+                "version": meta["version"],
+                "js_kb": js_kb,
+                "assets_kb": round(asset_bytes / 1024.0, 1),
+            })
+    return {
+        "runtime_kb": rt_kb,
+        "total_js_kb": round(rt_kb + sum(m["js_kb"] for m in mods), 1),
+        "total_assets_kb": round(sum(m["assets_kb"] for m in mods), 1),
+        "mods": mods,
+    }
+
+
+def run_stats(local_only: bool = False, as_json: bool = False) -> dict:
+    procs = collect_process_memory()
+    static = collect_static_mod_sizes()
+    live = None
+    live_note = None
+
+    if not local_only:
+        app_up = subprocess.run(["pgrep", "-x", "ClaudeDesktopMods"], capture_output=True).returncode == 0
+        if app_up:
+            try:
+                v = run_verify(timeout=15.0, quiet=True)
+                live = v.get("perfStats")
+                if live is None:
+                    live_note = "Live verify succeeded, but running Claude uses runtime < v3 (hot-reload to enable per-mod stats)."
+            except SystemExit as exc:
+                live_note = f"Live probe unavailable: {exc}"
+        else:
+            live_note = "ClaudeDesktopMods.app is not running (showing OS process & static sizes only)."
+
+    report = {
+        "ok": True,
+        "processes": procs,
+        "static": static,
+        "live": live,
+        "note": live_note,
+    }
+
+    if as_json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return report
+
+    print("=== OS Process Memory (RSS) ===")
+    labels = [
+        ("mods_host", "ClaudeDesktopMods (菜单栏宿主)"),
+        ("claude_main", "Claude (Electron 主进程)"),
+        ("claude_renderer", "Claude Renderer (页面渲染进程)"),
+        ("claude_helper", "Claude Helper (GPU/网络辅助)"),
+        ("claude_cli", "claude CLI (工作子进程)"),
+    ]
+    for key, title in labels:
+        g = procs[key]
+        print(f"  {title:<32} {g['count']:>2} proc | {g['total_rss_mb']:>7.1f} MB RSS | {g['total_cpu_pct']:>5.1f}% CPU")
+
+    print(f"\n=== Static Bundle Footprint ===")
+    print(f"  Runtime: {static['runtime_kb']:.1f} KB | All JS: {static['total_js_kb']:.1f} KB | Assets: {static['total_assets_kb']:.1f} KB")
+
+    if live:
+        heap = live.get("heap") or {}
+        page = live.get("page") or {}
+        heap_str = f"{heap.get('usedMB', '?')}/{heap.get('totalMB', '?')} MB (limit {heap.get('limitMB', '?')} MB)" if heap else "N/A"
+        print(f"\n=== Live Renderer Runtime v{live.get('runtimeVersion', '?')} (uptime {live.get('uptimeSec', 0)}s) ===")
+        print(
+            f"  JS Heap: {heap_str} | Mod DOM: {page.get('modDomNodes', 0)}/{page.get('domNodes', 0)} | "
+            f"CSS: {page.get('modStyleKB', 0)} KB | Storage: {page.get('localStorageCdmKB', 0)} KB "
+            f"(shared {page.get('sharedStorageKB', 0)} KB) | Watch: {page.get('recentWatchMsPerSec', 0)} ms/s"
+        )
+        print(f"\n  {'Mod':<28} {'ms/s':>6} {'avg':>6} {'max':>6} {'calls':>6} {'init':>6} {'DOM':>5} {'CSS':>7} {'LS':>7} {'Assets':>8}")
+        print("  " + "-" * 96)
+        for m in live.get("mods", []):
+            name = f"{m['id']}@{m['version']}"
+            print(
+                f"  {name:<28} {m['recentMsPerSec']:>6.2f} {m['watchAvgMs']:>6.2f} {m['watchMaxMs']:>6.2f} "
+                f"{m['watchCalls']:>6d} {m['activateMs']:>6.1f} {m['domNodes']:>5d} "
+                f"{m['styleKB']:>6.1f}K {m['storageKB']:>6.1f}K {m['assetsKB']:>7.1f}K"
+            )
+    elif live_note:
+        print(f"\n[Note] {live_note}")
+        print(f"\n  {'Mod':<28} {'JS':>8} {'Assets':>9}")
+        print("  " + "-" * 48)
+        for m in static["mods"]:
+            name = f"{m['id']}@{m['version']}"
+            print(f"  {name:<28} {m['js_kb']:>7.1f}K {m['assets_kb']:>8.1f}K")
+    return report
 
 
 def run_import_topics(src_path: str, timeout: float = 20.0) -> dict:
@@ -117,7 +278,8 @@ def run_import_topics(src_path: str, timeout: float = 20.0) -> dict:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "all"
-    arg = sys.argv[2] if len(sys.argv) > 2 else None
+    rest = sys.argv[2:]
+    arg = rest[0] if rest else None
     if cmd == "reload":
         run_reload(arg)
     elif cmd == "verify":
@@ -126,12 +288,17 @@ def main() -> None:
         run_reload(arg)
         time.sleep(1.5)
         run_verify()
+    elif cmd == "stats":
+        run_stats(local_only="--local" in rest, as_json="--json" in rest)
     elif cmd == "import-topics":
         if not arg:
             sys.exit("Usage: python3 dev_loop.py import-topics <path-to-json>")
         run_import_topics(arg)
     else:
-        sys.exit(f"Unknown command: {cmd} (use reload [mod-id] | verify | all [mod-id] | import-topics <json>)")
+        sys.exit(
+            f"Unknown command: {cmd} "
+            "(use reload [mod-id] | verify | all [mod-id] | stats [--local] [--json] | import-topics <json>)"
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,101 @@
+{
+  "id": "session-project-tag",
+  "name": "会话项目标签 (Session Project Tag)",
+  "version": "1.1.0",
+  "description": "Displays a colored project tag and quick-locate button in the top header bar so you always know which project you are in and can jump the left sidebar straight to the current conversation with a 2s highlight flash.",
+  "author": "hangvlog",
+  "icon": { "symbol": "tag.fill", "color": "#38BDF8" },
+  "main": "main.js",
+  "touches": ["header"],
+  "settings": [
+    {
+      "key": "projectSource",
+      "type": "choice",
+      "label": "Project name source",
+      "description": "Prefer the project/group name you set in the sidebar, or prefer the underlying Git repository / folder name.",
+      "options": [
+        { "value": "sidebar", "label": "左侧栏项目名优先（默认）" },
+        { "value": "repo", "label": "底层代码目录 / 仓库名优先" }
+      ],
+      "default": "sidebar"
+    },
+    {
+      "key": "tagStyle",
+      "type": "choice",
+      "label": "Tag style",
+      "description": "Visual appearance of the project tag before the session title.",
+      "options": [
+        { "value": "pill", "label": "柔和胶囊 (Soft pill，默认)" },
+        { "value": "solid", "label": "高亮实心 (Solid badge)" },
+        { "value": "outline", "label": "简约描边 (Minimal outline)" }
+      ],
+      "default": "pill"
+    },
+    {
+      "key": "colorMode",
+      "type": "choice",
+      "label": "Tag color mode",
+      "description": "Match your Color Tabs project color automatically, or use a minimal neutral pill.",
+      "options": [
+        { "value": "project", "label": "跟随项目配色 (Color Tabs / 自动色)" },
+        { "value": "neutral", "label": "极简中性灰 (Neutral chrome)" }
+      ],
+      "default": "project"
+    },
+    {
+      "key": "leadingIcon",
+      "type": "choice",
+      "label": "Leading indicator",
+      "description": "Small dot or folder icon displayed before the project name.",
+      "options": [
+        { "value": "dot", "label": "彩色圆点 (Color dot，紧凑)" },
+        { "value": "folder", "label": "文件夹图标 (Folder icon)" },
+        { "value": "none", "label": "仅文字 (Text only)" }
+      ],
+      "default": "dot"
+    },
+    {
+      "key": "maxWidth",
+      "type": "number",
+      "label": "Max tag width (px)",
+      "description": "Maximum width of the project tag before truncating long project names.",
+      "min": 80,
+      "max": 260,
+      "default": 160
+    },
+    {
+      "key": "clickAction",
+      "type": "choice",
+      "label": "Click action",
+      "description": "What happens when you click the project tag in the header.",
+      "options": [
+        { "value": "reveal", "label": "定位左侧栏项目（⌥+点击复制路径）" },
+        { "value": "copy-path", "label": "复制项目目录路径" },
+        { "value": "none", "label": "仅展示（无点击动作）" }
+      ],
+      "default": "reveal"
+    },
+    {
+      "key": "showLocateButton",
+      "type": "toggle",
+      "label": "Show quick-locate button",
+      "description": "Adds a compact locate button in the top header bar to scroll the left sidebar straight to the current conversation with a 2-second slow highlight flash.",
+      "default": true
+    },
+    {
+      "key": "showBranch",
+      "type": "toggle",
+      "label": "Show Git branch",
+      "description": "Appends the current Git branch name beside the project name when available.",
+      "default": false
+    },
+    {
+      "key": "showScratchTag",
+      "type": "toggle",
+      "label": "Show tag for scratch workspaces",
+      "description": "Displays a muted \"临时\" tag when viewing a temporary scratch workspace without a project folder.",
+      "default": true
+    }
+  ],
+  "testedOn": "Claude 19.9903.1"
+}
